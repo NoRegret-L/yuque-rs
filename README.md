@@ -7,9 +7,9 @@ Experimental Rust CLI for authorized access to your own Yuque account without an
 Install Chrome or Chromium. Rustup selects the pinned development toolchain.
 
 ```sh
-cargo run -p yuque-cli -- doctor
-cargo run -p yuque-cli -- auth login
-cargo run -p yuque-cli -- auth status --json
+cargo run --locked -p yuque-cli -- doctor
+cargo run --locked -p yuque-cli -- auth login
+cargo run --locked -p yuque-cli -- auth status --json
 ```
 
 Sign in manually and press Enter in the terminal. Authentication is probed using a same-origin read-only request to /api/mine/books, with only a session-state code returned to Rust. No raw cookies are exported. A 401 is unauthenticated; malformed responses, redirects and transport failures are indeterminate. The non-public endpoint and response schema require real-account validation.
@@ -20,6 +20,6 @@ Exit codes: 0 authenticated/success, 1 indeterminate/error, 2 invalid arguments,
 
 ## Development
 
-Core and CLI share one Cargo workspace. CI runs offline tests, formatting and Clippy, with dependency caching restored for P1. The draft lockfile bootstrap must be removed once Cargo.lock is generated and committed. Release workflow requires a committed lockfile; no P1 release yet. No document writes or MCP adapter are implemented.
+Core and CLI share one Cargo workspace. CI runs offline tests, formatting and Clippy, with dependency caching restored for P1. CI uses the committed Cargo.lock and strict formatting. Browser automation defaults are disabled to retain normal browser credential protection and phishing defenses. No P1 release yet. No document writes or MCP adapter are implemented.
 
 License selection pending maintainer decision.

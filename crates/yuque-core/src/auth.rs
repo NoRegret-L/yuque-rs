@@ -82,16 +82,21 @@ pub async fn check(login: bool) -> io::Result<Session> {
     ensure_profile(&path)?;
     let mut config = BrowserConfig::builder()
         .user_data_dir(&path)
+        .disable_default_args()
+        .arg("--no-first-run")
+        .arg("--disable-sync")
         .port(0)
         .arg("--remote-debugging-address=127.0.0.1")
         .respect_https_errors();
     if login {
         config = config.with_head();
     }
-    let config = config.build().map_err(|_| io::Error::other("Browser configuration failed"))?;
-    let (mut browser, mut handler) = Browser::launch(config)
-        .await
-        .map_err(|_| io::Error::other("Could not launch Chrome/Chromium; close other yuque sessions"))?;
+    let config = config
+        .build()
+        .map_err(|_| io::Error::other("Browser configuration failed"))?;
+    let (mut browser, mut handler) = Browser::launch(config).await.map_err(|_| {
+        io::Error::other("Could not launch Chrome/Chromium; close other yuque sessions")
+    })?;
     let task = tokio::spawn(async move {
         while let Some(event) = handler.next().await {
             if event.is_err() {
@@ -101,23 +106,39 @@ pub async fn check(login: bool) -> io::Result<Session> {
     });
     let result = async {
         if login {
-            let page = browser.new_page(HOME).await.map_err(|_| io::Error::other("Could not open Yuque"))?;
-            page.bring_to_front().await.map_err(|_| io::Error::other("Could not activate browser"))?;
+            let page = browser
+                .new_page(HOME)
+                .await
+                .map_err(|_| io::Error::other("Could not open Yuque"))?;
+            page.bring_to_front()
+                .await
+                .map_err(|_| io::Error::other("Could not activate browser"))?;
             eprintln!("Sign in to Yuque in the browser, then press Enter here to verify.");
             let mut line = String::new();
             if io::stdin().read_line(&mut line)? == 0 {
                 return Err(io::Error::other("Login cancelled"));
             }
         }
-        let page = browser.new_page(HOME).await.map_err(|_| io::Error::other("Could not open verification page"))?;
+        let page = browser
+            .new_page(HOME)
+            .await
+            .map_err(|_| io::Error::other("Could not open verification page"))?;
         Ok(probe(&page).await)
-    }.await;
+    }
+    .await;
     // Browser close flushes its own profile. Never export cookies or page data.
     let closed = tokio::time::timeout(Duration::from_secs(15), async {
-        browser.close().await.map_err(|_| io::Error::other("Browser close failed"))?;
-        browser.wait().await.map_err(|_| io::Error::other("Browser wait failed"))?;
+        browser
+            .close()
+            .await
+            .map_err(|_| io::Error::other("Browser close failed"))?;
+        browser
+            .wait()
+            .await
+            .map_err(|_| io::Error::other("Browser wait failed"))?;
         Ok::<(), io::Error>(())
-    }).await;
+    })
+    .await;
     task.abort();
     match closed {
         Ok(Ok(())) => result,

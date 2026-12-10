@@ -3,6 +3,9 @@ use directories::ProjectDirs;
 use futures::StreamExt;
 use std::{fs, io, path::PathBuf, time::Duration};
 
+mod profile;
+use profile::ProfileLock;
+
 const HOME: &str = "https://www.yuque.com/";
 const PROBE: &str = include_str!("probe.js");
 
@@ -74,12 +77,20 @@ async fn probe(page: &Page) -> Session {
     }
 }
 
-pub async fn check(login: bool) -> io::Result<Session> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Action {
+    Login,
+    Status,
+    Logout,
+}
+
+pub async fn check(action: Action) -> io::Result<Session> {
     let path = profile_path()?;
-    if !login && !path.try_exists()? {
+    if action != Action::Login && !path.try_exists()? {
         return Ok(Session::Unauthenticated);
     }
     ensure_profile(&path)?;
+    let _lock = ProfileLock::acquire(&path)?;
     let mut config = BrowserConfig::builder()
         .user_data_dir(&path)
         .disable_default_args()
@@ -88,7 +99,7 @@ pub async fn check(login: bool) -> io::Result<Session> {
         .port(0)
         .arg("--remote-debugging-address=127.0.0.1")
         .respect_https_errors();
-    if login {
+    if action != Action::Status {
         config = config.with_head();
     }
     let config = config
@@ -105,7 +116,7 @@ pub async fn check(login: bool) -> io::Result<Session> {
         }
     });
     let result = async {
-        if login {
+        if action != Action::Status {
             let page = browser
                 .new_page(HOME)
                 .await
@@ -113,10 +124,14 @@ pub async fn check(login: bool) -> io::Result<Session> {
             page.bring_to_front()
                 .await
                 .map_err(|_| io::Error::other("Could not activate browser"))?;
-            eprintln!("Sign in to Yuque in the browser, then press Enter here to verify.");
+            if action == Action::Login {
+                eprintln!("Sign in to Yuque in the browser, then press Enter here to verify.");
+            } else {
+                eprintln!("Sign out using Yuque's website, then press Enter here to verify.");
+            }
             let mut line = String::new();
             if io::stdin().read_line(&mut line)? == 0 {
-                return Err(io::Error::other("Login cancelled"));
+                return Err(io::Error::other("Operation cancelled"));
             }
         }
         let page = browser
@@ -139,11 +154,14 @@ pub async fn check(login: bool) -> io::Result<Session> {
         Ok::<(), io::Error>(())
     })
     .await;
-    task.abort();
-    match closed {
-        Ok(Ok(())) => result,
-        _ => Err(io::Error::other("Browser did not close cleanly")),
+    if !matches!(closed, Ok(Ok(()))) {
+        let _ = browser.kill().await;
+        let _ = browser.wait().await;
+        task.abort();
+        return Err(io::Error::other("Browser did not close cleanly"));
     }
+    task.abort();
+    result
 }
 
 #[cfg(test)]

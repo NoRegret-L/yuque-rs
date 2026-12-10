@@ -1,7 +1,7 @@
 use std::{env, process::ExitCode};
-use yuque_core::auth::{self, Session};
+use yuque_core::auth::{self, Action, Session};
 
-const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Show dedicated browser profile path\n  auth login         Open browser for manual sign-in\n  auth status        Verify session online\n  auth status --json Print session state as JSON\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
+const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Show dedicated browser profile path\n  auth login         Open browser for manual sign-in\n  auth status        Verify session online\n  auth logout        Sign out manually and verify\n  auth status --json Print session state as JSON\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -14,16 +14,30 @@ async fn main() -> ExitCode {
             Ok(path) => println!("Dedicated profile: {}", path.display()),
             Err(_) => return ExitCode::from(1),
         },
-        ["auth", "login"] | ["auth", "status"] | ["auth", "status", "--json"] => {
-            let login = args[1] == "login";
-            let state = match auth::check(login).await {
+        ["auth", "login"] | ["auth", "logout"] | ["auth", "status"] | ["auth", "status", "--json"] => {
+            let action = match args[1] {
+                "login" => Action::Login,
+                "logout" => Action::Logout,
+                _ => Action::Status,
+            };
+            let state = match auth::check(action).await {
                 Ok(state) => state,
-                Err(_) => Session::Indeterminate,
+                Err(error) => {
+                    eprintln!("{error}");
+                    Session::Indeterminate
+                }
             };
             if args.last() == Some(&"--json") {
                 println!("{{\"state\":\"{}\"}}", state.as_str());
             } else {
                 println!("{}", state.as_str());
+            }
+            if action == Action::Logout {
+                return if state == Session::Unauthenticated {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(1)
+                };
             }
             return match state {
                 Session::Authenticated => ExitCode::SUCCESS,

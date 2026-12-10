@@ -10,13 +10,14 @@ Install Chrome or Chromium. Rustup selects the pinned development toolchain.
 cargo run --locked -p yuque-cli -- doctor
 cargo run --locked -p yuque-cli -- auth login
 cargo run --locked -p yuque-cli -- auth status --json
+cargo run --locked -p yuque-cli -- auth logout
 ```
 
-Sign in manually and press Enter in the terminal. Authentication is probed using a same-origin read-only request to /api/mine/books, with only a session-state code returned to Rust. No raw cookies are exported. A 401 is unauthenticated; malformed responses, redirects and transport failures are indeterminate. The non-public endpoint and response schema require real-account validation.
+Sign in manually and press Enter in the terminal. Authentication is probed using a same-origin read-only request to /api/mine, with only a session-state code returned to Rust. No raw cookies are exported. A 401 is unauthenticated; malformed responses, redirects and transport failures are indeterminate. The non-public endpoint and response schema require real-account validation.
 
-A dedicated per-user browser profile retains the browser session. Do not share or back up this directory to public or cloud repositories. On Unix the directory must be private (0700); on Windows it relies on the user profile's ACL. Close all yuque-rs browser instances before another command. To sign out, use the normal Yuque website logout in the dedicated browser; automated profile deletion is not implemented.
+A dedicated per-user browser profile retains the browser session. Do not share or back up this directory to public or cloud repositories. On Unix the directory must be private (0700); on Windows it relies on the user profile's ACL. An OS file lock serializes cooperating yuque-rs processes. Do not launch another browser using this profile. Logout opens the dedicated browser for normal website sign-out and succeeds only after an explicit unauthenticated result. It does not delete the profile. The identity schema is experimental; unfamiliar responses fail closed.
 
-Exit codes: 0 authenticated/success, 1 indeterminate/error, 2 invalid arguments, 3 unauthenticated.
+Exit codes: 0 authenticated/success, 1 indeterminate/error, 2 invalid arguments, 3 unauthenticated (status/login); logout returns 0 only for unauthenticated.
 
 ## Development
 

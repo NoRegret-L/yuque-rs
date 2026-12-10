@@ -43,10 +43,8 @@ mod tests {
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "yuque-lock-test-{}-{unique}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("yuque-lock-test-{}-{unique}", std::process::id()));
         fs::create_dir(&path).unwrap();
         let first = ProfileLock::acquire(&path).unwrap();
         let second = ProfileLock::acquire(&path);

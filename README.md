@@ -24,3 +24,7 @@ Exit codes: 0 authenticated/success, 1 indeterminate/error, 2 invalid arguments,
 Core and CLI share one Cargo workspace. CI runs offline tests, formatting and Clippy, with dependency caching restored for P1. CI uses the committed Cargo.lock and strict formatting. Browser automation defaults are disabled to retain normal browser credential protection and phishing defenses. No P1 release yet. No document writes or MCP adapter are implemented.
 
 License selection pending maintainer decision.
+
+## Preview validation
+
+PR CI runs the production JavaScript probe against loopback HTTP fixtures (Node is a test-only dependency supplied by the runner), then builds debug preview binaries for Linux x64, Windows x64 and macOS ARM64 after the Linux quality gate. The preview jobs also exercise native file locking. Download the matching artifact from the successful PR workflow run. No official release is published. Real Yuque identity response and browser login remain unverified.

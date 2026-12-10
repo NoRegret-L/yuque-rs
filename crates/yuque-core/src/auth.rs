@@ -155,8 +155,11 @@ pub async fn check(action: Action) -> io::Result<Session> {
     })
     .await;
     if !matches!(closed, Ok(Ok(()))) {
-        let _ = browser.kill().await;
-        let _ = browser.wait().await;
+        let _ = tokio::time::timeout(Duration::from_secs(15), async {
+            let _ = browser.kill().await;
+            let _ = browser.wait().await;
+        })
+        .await;
         task.abort();
         return Err(io::Error::other("Browser did not close cleanly"));
     }

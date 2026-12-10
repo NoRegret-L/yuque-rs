@@ -14,7 +14,10 @@ async fn main() -> ExitCode {
             Ok(path) => println!("Dedicated profile: {}", path.display()),
             Err(_) => return ExitCode::from(1),
         },
-        ["auth", "login"] | ["auth", "logout"] | ["auth", "status"] | ["auth", "status", "--json"] => {
+        ["auth", "login"]
+        | ["auth", "logout"]
+        | ["auth", "status"]
+        | ["auth", "status", "--json"] => {
             let action = match args[1] {
                 "login" => Action::Login,
                 "logout" => Action::Logout,

@@ -56,9 +56,9 @@ fn classify(status: StatusCode, body: Option<&serde_json::Value>) -> Session {
     }
     if let Some(user) = body.and_then(|value| value.get("data"))
         && user
-        .get("id")
-        .and_then(|id| id.as_u64())
-        .is_some_and(|id| id > 0 && id <= 9_007_199_254_740_991)
+            .get("id")
+            .and_then(|id| id.as_u64())
+            .is_some_and(|id| id > 0 && id <= 9_007_199_254_740_991)
         && user
             .get("login")
             .and_then(|login| login.as_str())

@@ -14,23 +14,7 @@ env:
 jobs:
   build:
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            binary: yuque
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            binary: yuque.exe
-          - os: macos-15
-            target: aarch64-apple-darwin
-            binary: yuque
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            binary: yuque
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -38,14 +22,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable action
         with:
           toolchain: 1.100.1
-          targets: ${{ matrix.target }}
+          targets: x86_64-pc-windows-msvc
       - name: Build
-        run: cargo build --locked --release -p yuque-cli --target ${{ matrix.target }}
+        run: cargo build --locked --release -p yuque-cli --target x86_64-pc-windows-msvc
       - name: Smoke test and package
         shell: bash
         env:
-          TARGET: ${{ matrix.target }}
-          BINARY: ${{ matrix.binary }}
+          TARGET: x86_64-pc-windows-msvc
+          BINARY: yuque.exe
         run: |
           set -euo pipefail
           path="target/$TARGET/release/$BINARY"
@@ -55,14 +39,10 @@ jobs:
             test "$GITHUB_REF_NAME" = "v${version#yuque }"
           fi
           mkdir -p dist
-          if [[ "$TARGET" == x86_64-pc-windows-msvc ]]; then
-            python -m zipfile -c "dist/yuque-$TARGET.zip" "$path"
-          else
-            tar -czf "dist/yuque-$TARGET.tar.gz" -C "target/$TARGET/release" "$BINARY"
-          fi
+          python -m zipfile -c "dist/yuque-$TARGET.zip" "$path"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: yuque-${{ matrix.target }}
+          name: yuque-x86_64-pc-windows-msvc
           path: dist/*
           if-no-files-found: error
           compression-level: 0
@@ -90,13 +70,10 @@ jobs:
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "$GITHUB_SHA" HEAD
-          for target in x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin; do
-            test -s "dist/yuque-$target.tar.gz"
-          done
           test -s dist/yuque-x86_64-pc-windows-msvc.zip
           python scripts/scoop_manifest.py dist/yuque-x86_64-pc-windows-msvc.zip "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" bucket/yuque.json
-          (cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes dist/*.tar.gz dist/*.zip dist/SHA256SUMS bucket/yuque.json
+          (cd dist && sha256sum *.zip > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes dist/*.zip dist/SHA256SUMS bucket/yuque.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add bucket/yuque.json

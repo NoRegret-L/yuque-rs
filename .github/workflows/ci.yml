@@ -28,15 +28,6 @@ jobs:
         with:
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Generate lockfile for migration
-        run: cargo generate-lockfile
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: migration-lockfile
-          path: Cargo.lock
-          if-no-files-found: error
-      - name: Print generated lockfile for migration
-        run: cat Cargo.lock
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
@@ -69,8 +60,6 @@ jobs:
         with:
           cache-bin: false
           save-if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-      - name: Generate migration lockfile
-        run: cargo generate-lockfile
       - name: Test and build preview in one profile
         shell: bash
         run: |

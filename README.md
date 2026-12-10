@@ -4,7 +4,7 @@ Experimental Rust CLI for authorized access to your own Yuque account without an
 
 ## Windows installation (Scoop)
 
-After the first stable tagged release publishes its manifest to the repository:
+Install the published Windows x64 preview using Scoop:
 
 ```powershell
 scoop bucket add yuque-rs https://github.com/NoRegret-L/yuque-rs
@@ -12,7 +12,7 @@ scoop install yuque-rs/yuque
 scoop update yuque
 ```
 
-Windows x64 only for now. The release workflow builds once, packages a ZIP containing yuque.exe, computes SHA256, publishes the manifest and updates the bucket. No installation scripts or credential migration are needed. Until a release exists, use CI preview artifacts.
+Windows x64 only for now. The release workflow builds once, packages a ZIP containing yuque.exe, computes SHA256, publishes the manifest and updates the bucket. No installation scripts or credential migration are needed. The first preview was installed successfully via Scoop; upgrade and stable release automation still need validation.
 
 ## P1 preview
 
@@ -40,14 +40,16 @@ yuque book get <book-id> --json
 yuque book toc <book-id> --json
 yuque doc list <book-id> --json
 yuque doc get <book-id> <doc-id> --json
+yuque search "keyword" --json
+yuque search "keyword" --page 2 --json
 ```
 
-These commands return only selected identity/book metadata as JSON on stdout. Errors go to stderr; exit 3 means missing or rejected credentials. Book listing represents the response of the personal-books endpoint, not a guarantee of exhaustive team or paginated results. Windows real-account validation of user and personal book listing succeeded (41 books returned). Book get selects metadata from the personal listing, not an independent detail endpoint. The unsupported namespace field has been removed. New TOC/document commands are experimental; doc list returns only the upstream response, with total when provided, and does not claim complete pagination. Document bodies retain original fields and formats.
+These commands return only selected identity/book metadata as JSON on stdout. Errors go to stderr; exit 3 means missing or rejected credentials. Book listing represents the response of the personal-books endpoint, not a guarantee of exhaustive team or paginated results. Windows real-account validation of user and personal book listing succeeded (41 books returned). Book get selects metadata from the personal listing, not an independent detail endpoint. The unsupported namespace field has been removed. Windows real-account tests also verified book metadata, TOC, document listing and Lake content reading. Search is experimental and returns one upstream page; total remains null when unavailable. doc list returns only the upstream response, with total when provided, and does not claim complete pagination. Document bodies retain original fields and formats. HTTP JSON responses are limited to 32 MiB (explicit memory budget); oversized responses fail without returning truncated data.
 
 Web API references: [yuque-cookie-plugin](https://github.com/c-sunc6/yuque-cookie-plugin), [yuque-cli](https://pypi.org/project/yuque-cli/0.1.0/). Additional Web API route reference: [yuque-ai-mcp](https://github.com/yehuoshun/yuque-ai-mcp/tree/main/server/src/web-doc). MCP will wrap CLI commands, not duplicate the HTTP layer.
 
 ## Development
 
-Use the committed Cargo.lock and run cargo fmt, Clippy and workspace tests. Preview binaries for Linux x64, Windows x64 and macOS ARM64 have passed PR CI. In PowerShell, invoke a downloaded executable as `.\yuque.exe` unless it is on PATH. No official release or document writes yet.
+Use the committed Cargo.lock and run cargo fmt, Clippy and workspace tests. Preview binaries for Linux x64, Windows x64 and macOS ARM64 have passed PR CI. In PowerShell, invoke a downloaded executable as `.\yuque.exe` unless it is on PATH. No stable release or document writes yet.
 
 License selection pending maintainer decision.

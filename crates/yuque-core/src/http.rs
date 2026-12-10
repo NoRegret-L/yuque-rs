@@ -5,22 +5,40 @@ use reqwest::{
     redirect::Policy,
 };
 use serde_json::Value;
-use std::{io, time::Duration};
+use std::{
+    io::{self, Read},
+    time::Duration,
+};
+
+// Explicit resource budget, not a document-format or pagination assumption.
+const MAX_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
-pub(crate) enum Route {
+pub(crate) enum Route<'a> {
     User,
     Books,
+    Search { query: &'a str, page: u64 },
     Toc(u64),
     Docs(u64),
     Doc { book: u64, doc: u64 },
 }
 
-impl Route {
+impl Route<'_> {
     fn url(self) -> String {
         match self {
             Self::User => "https://www.yuque.com/api/mine".into(),
             Self::Books => "https://www.yuque.com/api/mine/books".into(),
+            Self::Search { query, page } => {
+                let mut url = reqwest::Url::parse("https://www.yuque.com/api/zsearch")
+                    .expect("fixed search URL");
+                url.query_pairs_mut()
+                    .append_pair("q", query)
+                    .append_pair("type", "content")
+                    .append_pair("scope", "/")
+                    .append_pair("p", &page.to_string())
+                    .append_pair("sence", "searchPage");
+                url.into()
+            }
             Self::Toc(book) => format!("https://www.yuque.com/api/catalog_nodes?book_id={book}"),
             Self::Docs(book) => format!("https://www.yuque.com/api/docs?book_id={book}"),
             Self::Doc { book, doc } => {
@@ -40,7 +58,7 @@ pub(crate) fn cookie_header(cookie: &str) -> io::Result<HeaderValue> {
     Ok(value)
 }
 
-pub(crate) fn get(cookie: &str, route: Route) -> io::Result<(StatusCode, Option<Value>)> {
+pub(crate) fn get(cookie: &str, route: Route<'_>) -> io::Result<(StatusCode, Option<Value>)> {
     let header = cookie_header(cookie)?;
     let client = Client::builder()
         .redirect(Policy::none())
@@ -57,9 +75,48 @@ pub(crate) fn get(cookie: &str, route: Route) -> io::Result<(StatusCode, Option<
         .map_err(|_| io::Error::other("Yuque request failed"))?;
     let status = response.status();
     let body = if status.is_success() {
-        response.json::<Value>().ok()
+        bounded_json(response, MAX_RESPONSE_BYTES)?
     } else {
         None
     };
     Ok((status, body))
+}
+
+fn bounded_json(reader: impl Read, limit: u64) -> io::Result<Option<Value>> {
+    let mut bytes = Vec::new();
+    reader
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| io::Error::other("Could not read Yuque response"))?;
+    if bytes.len() as u64 > limit {
+        return Err(io::Error::other("Yuque response exceeds size limit"));
+    }
+    Ok(serde_json::from_slice(&bytes).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn response_budget_rejects_truncation() {
+        assert!(bounded_json(&b"{}"[..], 2).unwrap().is_some());
+        assert!(bounded_json(&b"{} "[..], 2).is_err());
+        assert!(bounded_json(&b"x"[..], 2).unwrap().is_none());
+    }
+
+    #[test]
+    fn search_query_cannot_change_host_or_parameters() {
+        let url = Route::Search {
+            query: "中文 &p=9#fragment",
+            page: 2,
+        }
+        .url();
+        let url = reqwest::Url::parse(&url).unwrap();
+        assert_eq!(url.host_str(), Some("www.yuque.com"));
+        assert_eq!(url.fragment(), None);
+        let pairs: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(pairs["q"], "中文 &p=9#fragment");
+        assert_eq!(pairs["p"], "2");
+    }
 }

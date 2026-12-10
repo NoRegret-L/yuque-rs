@@ -7,16 +7,17 @@ use serde_json::{Value, json};
 use std::io;
 
 #[derive(Clone, Copy)]
-pub enum Query {
+pub enum Query<'a> {
     User,
     Books,
+    Search { query: &'a str, page: u64 },
     Book(u64),
     Toc(u64),
     Docs(u64),
     Doc { book: u64, doc: u64 },
 }
 
-fn project(query: Query, status: StatusCode, body: Option<&Value>) -> io::Result<Value> {
+fn project(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> io::Result<Value> {
     if status == StatusCode::UNAUTHORIZED {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -62,6 +63,32 @@ fn project(query: Query, status: StatusCode, body: Option<&Value>) -> io::Result
                     .ok_or_else(|| io::Error::other("Book not found in personal listing"));
             }
             Ok(json!(result))
+        }
+        Query::Search { page, .. } => {
+            let hits = data
+                .get("hits")
+                .and_then(Value::as_array)
+                .ok_or_else(invalid)?;
+            let mut result = Vec::with_capacity(hits.len());
+            for hit in hits {
+                if !hit.is_object() {
+                    return Err(invalid());
+                }
+                let mut item = fields(
+                    hit,
+                    &["id", "title", "abstract", "type", "url", "book_name", "slug"],
+                );
+                if let Some(record) = hit.get("_record").filter(|record| record.is_object()) {
+                    item["doc"] = fields(record, &["id", "book_id", "slug", "title", "format"]);
+                }
+                result.push(item);
+            }
+            Ok(json!({
+                "page": page,
+                "returned": result.len(),
+                "total": data.get("totalHits").and_then(Value::as_u64),
+                "data": result
+            }))
         }
         Query::Toc(_) => {
             let nodes = data.as_array().ok_or_else(invalid)?;
@@ -160,7 +187,7 @@ fn validate_doc(value: &Value) -> io::Result<()> {
     }
 }
 
-pub fn execute(query: Query) -> io::Result<String> {
+pub fn execute(query: Query<'_>) -> io::Result<String> {
     let cookie = match auth::credential()?.get_password() {
         Ok(cookie) => cookie,
         Err(keyring::Error::NoEntry) => {
@@ -174,6 +201,7 @@ pub fn execute(query: Query) -> io::Result<String> {
     let route = match query {
         Query::User => Route::User,
         Query::Books | Query::Book(_) => Route::Books,
+        Query::Search { query, page } => Route::Search { query, page },
         Query::Toc(book) => Route::Toc(book),
         Query::Docs(book) => Route::Docs(book),
         Query::Doc { book, doc } => Route::Doc { book, doc },
@@ -185,6 +213,20 @@ pub fn execute(query: Query) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_requires_hits_and_filters_credentials() {
+        let query = Query::Search {
+            query: "test",
+            page: 1,
+        };
+        let body = json!({"data":{"hits":[{"id":1,"title":"Test","_record":{"id":1,"book_id":2,"joinToken":"secret"}}],"totalHits":3}});
+        let result = project(query, StatusCode::OK, Some(&body)).unwrap();
+        assert_eq!(result["total"], 3);
+        assert_eq!(result["returned"], 1);
+        assert_eq!(result["data"][0]["doc"], json!({"id":1,"book_id":2}));
+        assert!(project(query, StatusCode::OK, Some(&json!({"data":{}}))).is_err());
+    }
 
     #[test]
     fn user_projection_excludes_private_fields() {

@@ -2,7 +2,7 @@ use std::{env, io, process::ExitCode};
 use yuque_core::auth::{self, Action, Session};
 use yuque_core::read::{self, Query};
 
-const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Check OS credential store\n  auth login         Enter Cookie securely\n  auth status        Verify session online\n  auth logout        Remove local credential\n  auth status --json Print session state as JSON\n  user me --json     Read current user\n  book list --json   List personal books\n  book get <id> --json    Read personal book metadata\n  book toc <id> --json    Read catalog nodes\n  doc list <book> --json  List returned document summaries\n  doc get <book> <id> --json Read document content\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
+const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Check OS credential store\n  auth login         Enter Cookie securely\n  auth status        Verify session online\n  auth logout        Remove local credential\n  auth status --json Print session state as JSON\n  user me --json     Read current user\n  book list --json   List personal books\n  book get <id> --json    Read personal book metadata\n  book toc <id> --json    Read catalog nodes\n  doc list <book> --json  List returned document summaries\n  doc get <book> <id> --json Read document content\n  search <query> [--page <n>] --json Search documents\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -37,6 +37,15 @@ fn main() -> ExitCode {
                 return invalid_id();
             };
             return run_query(Query::Doc { book, doc });
+        }
+        ["search", query, "--json"] if !query.trim().is_empty() => {
+            return run_query(Query::Search { query, page: 1 });
+        }
+        ["search", query, "--page", page, "--json"] if !query.trim().is_empty() => {
+            let Some(page) = positive_id(page) else {
+                return invalid_id();
+            };
+            return run_query(Query::Search { query, page });
         }
         ["auth", "login"]
         | ["auth", "logout"]
@@ -92,7 +101,7 @@ fn invalid_id() -> ExitCode {
     ExitCode::from(2)
 }
 
-fn run_query(query: Query) -> ExitCode {
+fn run_query(query: Query<'_>) -> ExitCode {
     match read::execute(query) {
         Ok(json) => {
             println!("{json}");

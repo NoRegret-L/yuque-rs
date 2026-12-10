@@ -38,6 +38,8 @@ fn rejects_invalid_resource_ids_before_network_access() {
         &["book", "toc", "0", "--json"][..],
         &["book", "get", "../mine", "--json"][..],
         &["doc", "list", "-1", "--json"][..],
+        &["search", "", "--json"][..],
+        &["search", "test", "--page", "0", "--json"][..],
         &["doc", "get", "1", "https://example.org", "--json"][..],
     ] {
         let out = run(args);

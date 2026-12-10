@@ -1,35 +1,25 @@
 # yuque-rs
 
-Rust CLI-first foundation for Yuque. Goal: access your own Yuque documents using an authorized browser session without an OpenAPI token.
+Experimental Rust CLI for authorized access to your own Yuque account without an OpenAPI token.
 
-**P0 only:** offline CLI, shared core, tests, CI and tag-triggered release pipeline. No login, document access, MCP server or session storage is implemented yet.
+## P1 preview
 
-## Run
-
-Rustup selects the pinned development toolchain (1.100.1). The declared minimum Rust version is 1.85; it is not independently tested yet.
+Install Chrome or Chromium. Rustup selects the pinned development toolchain.
 
 ```sh
-cargo run --locked -p yuque-cli -- --help
-cargo run --locked -p yuque-cli -- status
-cargo test --workspace --locked
+cargo run -p yuque-cli -- doctor
+cargo run -p yuque-cli -- auth login
+cargo run -p yuque-cli -- auth status --json
 ```
 
-## Architecture
+Sign in manually and press Enter in the terminal. Authentication is probed using a same-origin read-only request to /api/mine/books, with only a session-state code returned to Rust. No raw cookies are exported. A 401 is unauthenticated; malformed responses, redirects and transport failures are indeterminate. The non-public endpoint and response schema require real-account validation.
 
-- yuque-core: shared domain logic.
-- yuque-cli: executable named yuque; CLI-first adapter.
-- Future authentication and MCP adapters will reuse the core; no placeholder crates or dependencies.
+A dedicated per-user browser profile retains the browser session. Do not share or back up this directory to public or cloud repositories. On Unix the directory must be private (0700); on Windows it relies on the user profile's ACL. Close all yuque-rs browser instances before another command. To sign out, use the normal Yuque website logout in the dedicated browser; automated profile deletion is not implemented.
 
-P0 has no third-party Rust dependencies. Evaluate clap when nested commands arrive; evaluate reqwest, keyring, browser automation and rmcp only when their functionality is implemented. Do not commit browser credentials or session data.
+Exit codes: 0 authenticated/success, 1 indeterminate/error, 2 invalid arguments, 3 unauthenticated.
 
-## CI and release
+## Development
 
-CI uses Linux for formatting, Clippy and tests, cancelling superseded runs. P0's initial cache saved only 937 bytes and took about four seconds to initialize, so dependency caching is deferred until external crates are introduced. Clippy and tests remain separate quality gates (check metadata cannot replace test linking). Actions are pinned to full commit SHAs, checkout credentials are not persisted, and Dependabot proposes grouped Actions updates weekly.
-
-Cross-platform release compilation is reserved for version tags or manual dry runs. Manual dispatch never publishes a release. Update the workspace version and lockfile together before tagging. Release builds smoke-test the binaries, check the tag version and publish archives with SHA256 checksums. Only the publish job has write access. No release tag is created by initialization.
-
-## Next
-
-P1: verify authorized browser login and session storage before adding document operations. Default to read-only access. Non-public Yuque interfaces may change.
+Core and CLI share one Cargo workspace. CI runs offline tests, formatting and Clippy, with dependency caching restored for P1. The draft lockfile bootstrap must be removed once Cargo.lock is generated and committed. Release workflow requires a committed lockfile; no P1 release yet. No document writes or MCP adapter are implemented.
 
 License selection pending maintainer decision.

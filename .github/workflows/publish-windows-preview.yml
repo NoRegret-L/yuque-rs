@@ -1,0 +1,71 @@
+name: Publish Windows preview
+on:
+  push:
+    branches: [release/preview-0.1.0-1]
+    paths: ['.github/workflows/publish-windows-preview.yml']
+permissions:
+  contents: read
+concurrency:
+  group: publish-windows-preview-0.1.0-1
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: 5d56cf61ea21d723ec6c0bb8b17f3458dcce1624
+      CI_RUN: '48566188942'
+      TAG: v0.1.0-preview.1
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
+          path: bucket-repo
+      - name: Verify and download tested Windows binary
+        run: |
+          set -euo pipefail
+          gh run view "$CI_RUN" --repo "$GITHUB_REPOSITORY" --json conclusion,headSha,event | jq -e --arg sha "$SOURCE_SHA" '.conclusion == "success" and .headSha == $sha and .event == "pull_request"'
+          gh run download "$CI_RUN" --repo "$GITHUB_REPOSITORY" --name yuque-preview-windows-x64 --dir preview
+          test -s preview/yuque.exe
+          mkdir dist
+          zip -j dist/yuque-x86_64-pc-windows-msvc.zip preview/yuque.exe
+          (cd dist && sha256sum *.zip > SHA256SUMS)
+      - name: Generate preview manifest
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          archive = pathlib.Path("dist/yuque-x86_64-pc-windows-msvc.zip")
+          with zipfile.ZipFile(archive) as package:
+              assert package.namelist() == ["yuque.exe"]
+              assert package.testzip() is None
+          tag = os.environ["TAG"]
+          base = "https://github.com/" + os.environ["GITHUB_REPOSITORY"]
+          manifest = {
+              "version": tag[1:],
+              "description": "Experimental Yuque CLI Windows preview",
+              "homepage": base,
+              "architecture": {"64bit": {
+                  "url": f"{base}/releases/download/{tag}/{archive.name}",
+                  "hash": hashlib.sha256(archive.read_bytes()).hexdigest()
+              }},
+              "bin": "yuque.exe"
+          }
+          pathlib.Path("dist/yuque.json").write_text(json.dumps(manifest, indent=4) + "\n", encoding="utf-8")
+          PY
+      - name: Publish preview and update Scoop bucket
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --prerelease --title "yuque-rs 0.1.0-preview.1" --notes "Windows x64 debug preview from passing CI run $CI_RUN. Experimental P2 read-only CLI; TOC and document real-account validation pending. Not a stable release." dist/*.zip dist/SHA256SUMS dist/yuque.json
+          mkdir -p bucket-repo/bucket
+          cp dist/yuque.json bucket-repo/bucket/yuque.json
+          cd bucket-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bucket/yuque.json
+          git commit -m "chore(scoop): publish $TAG"
+          git push origin HEAD:main

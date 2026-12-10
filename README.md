@@ -17,6 +17,19 @@ The CLI verifies identity with a read-only HTTPS request to /api/mine, disables 
 
 Exit codes: 0 authenticated/success, 1 indeterminate/error, 2 invalid arguments, 3 unauthenticated. The non-public endpoint and response schema were validated on Windows x64 with a real account on 2026-12-10. They may change without notice. Native credential-store and real-account smoke tests on macOS and Linux remain pending.
 
+## P2 read-only CLI (experimental)
+
+After login:
+
+```sh
+yuque user me --json
+yuque book list --json
+```
+
+These commands return only selected identity/book metadata as JSON on stdout. Errors go to stderr; exit 3 means missing or rejected credentials. Book listing represents the response of the personal-books endpoint, not a guarantee of exhaustive team or paginated results. Real-account validation of the new book command remains pending.
+
+Web API references: [yuque-cookie-plugin](https://github.com/c-sunc6/yuque-cookie-plugin), [yuque-cli](https://pypi.org/project/yuque-cli/0.1.0/). MCP will wrap CLI commands, not duplicate the HTTP layer.
+
 ## Development
 
 Use the committed Cargo.lock and run cargo fmt, Clippy and workspace tests. Preview binaries for Linux x64, Windows x64 and macOS ARM64 have passed PR CI. In PowerShell, invoke a downloaded executable as `.\yuque.exe` unless it is on PATH. No official release or document writes yet.

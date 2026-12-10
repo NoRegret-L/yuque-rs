@@ -1,7 +1,8 @@
-use std::{env, process::ExitCode};
+use std::{env, io, process::ExitCode};
 use yuque_core::auth::{self, Action, Session};
+use yuque_core::read::{self, Query};
 
-const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Check OS credential store\n  auth login         Enter Cookie securely\n  auth status        Verify session online\n  auth logout        Remove local credential\n  auth status --json Print session state as JSON\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
+const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Check OS credential store\n  auth login         Enter Cookie securely\n  auth status        Verify session online\n  auth logout        Remove local credential\n  auth status --json Print session state as JSON\n  user me --json     Read current user\n  book list --json   List personal books\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -13,6 +14,27 @@ fn main() -> ExitCode {
             Ok(()) => println!("Credential store available"),
             Err(_) => return ExitCode::from(1),
         },
+        ["user", "me", "--json"] | ["book", "list", "--json"] => {
+            let query = if args[0] == "user" {
+                Query::User
+            } else {
+                Query::Books
+            };
+            return match read::execute(query) {
+                Ok(json) => {
+                    println!("{json}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(if error.kind() == io::ErrorKind::PermissionDenied {
+                        3
+                    } else {
+                        1
+                    })
+                }
+            };
+        }
         ["auth", "login"]
         | ["auth", "logout"]
         | ["auth", "status"]

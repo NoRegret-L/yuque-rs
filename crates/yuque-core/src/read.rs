@@ -23,7 +23,9 @@ fn project(query: Query, status: StatusCode, body: Option<&Value>) -> io::Result
         return Err(io::Error::other(format!("Yuque HTTP {}", status.as_u16())));
     }
     let invalid = || io::Error::other("Unexpected Yuque response");
-    let data = body.and_then(|value| value.get("data")).ok_or_else(invalid)?;
+    let data = body
+        .and_then(|value| value.get("data"))
+        .ok_or_else(invalid)?;
     match query {
         Query::User => {
             if auth::classify(status, body) != Session::Authenticated {
@@ -35,7 +37,10 @@ fn project(query: Query, status: StatusCode, body: Option<&Value>) -> io::Result
             let books = data.as_array().ok_or_else(invalid)?;
             let mut result = Vec::with_capacity(books.len());
             for book in books {
-                if !book.get("id").and_then(Value::as_u64).is_some_and(|id| id > 0)
+                if !book
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|id| id > 0)
                     || !book.get("name").is_some_and(Value::is_string)
                 {
                     return Err(invalid());

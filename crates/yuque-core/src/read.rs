@@ -95,7 +95,10 @@ fn project(query: Query, status: StatusCode, body: Option<&Value>) -> io::Result
             let mut result = Vec::with_capacity(docs.len());
             for doc in docs {
                 validate_doc(doc)?;
-                result.push(fields(doc, &["id", "title", "slug", "format", "updated_at"]));
+                result.push(fields(
+                    doc,
+                    &["id", "title", "slug", "format", "updated_at"],
+                ));
             }
             Ok(json!({
                 "returned": result.len(),
@@ -135,13 +138,20 @@ fn project(query: Query, status: StatusCode, body: Option<&Value>) -> io::Result
 fn fields(value: &Value, keys: &[&str]) -> Value {
     Value::Object(
         keys.iter()
-            .filter_map(|key| value.get(*key).map(|value| ((*key).to_owned(), value.clone())))
+            .filter_map(|key| {
+                value
+                    .get(*key)
+                    .map(|value| ((*key).to_owned(), value.clone()))
+            })
             .collect(),
     )
 }
 
 fn validate_doc(value: &Value) -> io::Result<()> {
-    if value.get("id").and_then(Value::as_u64).is_some_and(|id| id > 0)
+    if value
+        .get("id")
+        .and_then(Value::as_u64)
+        .is_some_and(|id| id > 0)
         && value.get("title").is_some_and(Value::is_string)
     {
         Ok(())
@@ -203,10 +213,7 @@ mod tests {
     fn books_validate_shape() {
         let body = json!({"data":[{"id":1,"name":"Notes","slug":"notes","secret":"hidden"}]});
         let result = project(Query::Books, StatusCode::OK, Some(&body)).unwrap();
-        assert_eq!(
-            result,
-            json!([{"id":1,"name":"Notes","slug":"notes"}])
-        );
+        assert_eq!(result, json!([{"id":1,"name":"Notes","slug":"notes"}]));
         for body in [json!({}), json!({"data":{}}), json!({"data":[{"id":0}]})] {
             assert!(project(Query::Books, StatusCode::OK, Some(&body)).is_err());
         }

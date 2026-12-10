@@ -76,7 +76,15 @@ fn project(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> io::Re
                 }
                 let mut item = fields(
                     hit,
-                    &["id", "title", "abstract", "type", "url", "book_name", "slug"],
+                    &[
+                        "id",
+                        "title",
+                        "abstract",
+                        "type",
+                        "url",
+                        "book_name",
+                        "slug",
+                    ],
                 );
                 if let Some(record) = hit.get("_record").filter(|record| record.is_object()) {
                     item["doc"] = fields(record, &["id", "book_id", "slug", "title", "format"]);

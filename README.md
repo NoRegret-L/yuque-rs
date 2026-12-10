@@ -6,7 +6,7 @@ Rust CLI-first foundation for Yuque. Goal: access your own Yuque documents using
 
 ## Run
 
-Requires Rust 1.85 or later.
+Rustup selects the pinned development toolchain (1.100.1). The declared minimum Rust version is 1.85; it is not independently tested yet.
 
 ```sh
 cargo run --locked -p yuque-cli -- --help
@@ -24,7 +24,9 @@ P0 has no third-party Rust dependencies. Evaluate clap when nested commands arri
 
 ## CI and release
 
-CI uses Linux for formatting, Clippy and tests, with Cargo caching and cancellation of superseded runs. Cross-platform release compilation is reserved for version tags. Update the workspace version and lockfile together before tagging. Release builds check that the binary version matches the tag and publish archives with SHA256 checksums. No release tag is created by initialization.
+CI uses Linux for formatting, Clippy and tests, cancelling superseded runs. P0's initial cache saved only 937 bytes and took about four seconds to initialize, so dependency caching is deferred until external crates are introduced. Clippy and tests remain separate quality gates (check metadata cannot replace test linking). Actions are pinned to full commit SHAs, checkout credentials are not persisted, and Dependabot proposes grouped Actions updates weekly.
+
+Cross-platform release compilation is reserved for version tags or manual dry runs. Manual dispatch never publishes a release. Update the workspace version and lockfile together before tagging. Release builds smoke-test the binaries, check the tag version and publish archives with SHA256 checksums. Only the publish job has write access. No release tag is created by initialization.
 
 ## Next
 

@@ -1,0 +1,17 @@
+[package]
+name = "yuque-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "yuque"
+path = "src/main.rs"
+
+[dependencies]
+yuque-core = { path = "../yuque-core" }
+
+[lints]
+workspace = true

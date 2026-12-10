@@ -1,0 +1,73 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            binary: yuque
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            binary: yuque.exe
+          - os: macos-15
+            target: aarch64-apple-darwin
+            binary: yuque
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            binary: yuque
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - name: Build
+        run: cargo build --locked --release -p yuque-cli --target ${{ matrix.target }}
+      - name: Smoke test and package
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          BINARY: ${{ matrix.binary }}
+        run: |
+          set -euo pipefail
+          path="target/$TARGET/release/$BINARY"
+          version=$("$path" --version)
+          test "$GITHUB_REF_NAME" = "v${version#yuque }"
+          mkdir -p dist
+          tar -czf "dist/yuque-$TARGET.tar.gz" -C "target/$TARGET/release" "$BINARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yuque-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: yuque-*
+          merge-multiple: true
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum *.tar.gz > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes *.tar.gz SHA256SUMS

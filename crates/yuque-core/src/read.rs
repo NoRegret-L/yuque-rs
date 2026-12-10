@@ -10,6 +10,10 @@ use std::io;
 pub enum Query {
     User,
     Books,
+    Book(u64),
+    Toc(u64),
+    Docs(u64),
+    Doc { book: u64, doc: u64 },
 }
 
 fn project(query: Query, status: StatusCode, body: Option<&Value>) -> io::Result<Value> {
@@ -33,7 +37,7 @@ fn project(query: Query, status: StatusCode, body: Option<&Value>) -> io::Result
             }
             Ok(json!({"id": data["id"], "login": data["login"], "name": data["name"]}))
         }
-        Query::Books => {
+        Query::Books | Query::Book(_) => {
             let books = data.as_array().ok_or_else(invalid)?;
             let mut result = Vec::with_capacity(books.len());
             for book in books {
@@ -48,12 +52,101 @@ fn project(query: Query, status: StatusCode, body: Option<&Value>) -> io::Result
                 result.push(json!({
                     "id": book["id"],
                     "name": book["name"],
-                    "slug": book["slug"],
-                    "namespace": book["namespace"]
+                    "slug": book["slug"]
                 }));
+            }
+            if let Query::Book(id) = query {
+                return result
+                    .into_iter()
+                    .find(|book| book["id"].as_u64() == Some(id))
+                    .ok_or_else(|| io::Error::other("Book not found in personal listing"));
             }
             Ok(json!(result))
         }
+        Query::Toc(_) => {
+            let nodes = data.as_array().ok_or_else(invalid)?;
+            let mut result = Vec::with_capacity(nodes.len());
+            for node in nodes {
+                if !node.get("uuid").is_some_and(Value::is_string) {
+                    return Err(invalid());
+                }
+                result.push(fields(
+                    node,
+                    &[
+                        "uuid",
+                        "type",
+                        "title",
+                        "url",
+                        "doc_id",
+                        "slug",
+                        "level",
+                        "depth",
+                        "parent_uuid",
+                        "child_uuid",
+                        "sibling_uuid",
+                        "prev_uuid",
+                    ],
+                ));
+            }
+            Ok(json!(result))
+        }
+        Query::Docs(_) => {
+            let docs = data.as_array().ok_or_else(invalid)?;
+            let mut result = Vec::with_capacity(docs.len());
+            for doc in docs {
+                validate_doc(doc)?;
+                result.push(fields(doc, &["id", "title", "slug", "format", "updated_at"]));
+            }
+            Ok(json!({
+                "returned": result.len(),
+                "total": body.and_then(|value| value.pointer("/meta/total")).and_then(Value::as_u64),
+                "data": result
+            }))
+        }
+        Query::Doc { doc, .. } => {
+            validate_doc(data)?;
+            if data["id"].as_u64() != Some(doc) {
+                return Err(invalid());
+            }
+            if !["body", "content", "body_asl", "content_html"]
+                .iter()
+                .any(|key| data.get(key).is_some_and(Value::is_string))
+            {
+                return Err(invalid());
+            }
+            Ok(fields(
+                data,
+                &[
+                    "id",
+                    "title",
+                    "slug",
+                    "format",
+                    "updated_at",
+                    "body",
+                    "content",
+                    "body_asl",
+                    "content_html",
+                ],
+            ))
+        }
+    }
+}
+
+fn fields(value: &Value, keys: &[&str]) -> Value {
+    Value::Object(
+        keys.iter()
+            .filter_map(|key| value.get(*key).map(|value| ((*key).to_owned(), value.clone())))
+            .collect(),
+    )
+}
+
+fn validate_doc(value: &Value) -> io::Result<()> {
+    if value.get("id").and_then(Value::as_u64).is_some_and(|id| id > 0)
+        && value.get("title").is_some_and(Value::is_string)
+    {
+        Ok(())
+    } else {
+        Err(io::Error::other("Unexpected Yuque document"))
     }
 }
 
@@ -70,7 +163,10 @@ pub fn execute(query: Query) -> io::Result<String> {
     };
     let route = match query {
         Query::User => Route::User,
-        Query::Books => Route::Books,
+        Query::Books | Query::Book(_) => Route::Books,
+        Query::Toc(book) => Route::Toc(book),
+        Query::Docs(book) => Route::Docs(book),
+        Query::Doc { book, doc } => Route::Doc { book, doc },
     };
     let (status, body) = http::get(&cookie, route)?;
     Ok(project(query, status, body.as_ref())?.to_string())
@@ -88,12 +184,28 @@ mod tests {
     }
 
     #[test]
+    fn document_projection_excludes_session_fields() {
+        let body = json!({"data":{"id":7,"title":"Example","body":"# Hello","joinToken":"secret"}});
+        let query = Query::Doc { book: 1, doc: 7 };
+        let result = project(query, StatusCode::OK, Some(&body)).unwrap();
+        assert_eq!(result, json!({"id":7,"title":"Example","body":"# Hello"}));
+        assert!(project(Query::Doc { book: 1, doc: 8 }, StatusCode::OK, Some(&body)).is_err());
+    }
+
+    #[test]
+    fn toc_preserves_parent_links() {
+        let body = json!({"data":[{"uuid":"child","parent_uuid":"root","title":"Example"}]});
+        let result = project(Query::Toc(1), StatusCode::OK, Some(&body)).unwrap();
+        assert_eq!(result[0]["parent_uuid"], "root");
+    }
+
+    #[test]
     fn books_validate_shape() {
         let body = json!({"data":[{"id":1,"name":"Notes","slug":"notes","secret":"hidden"}]});
         let result = project(Query::Books, StatusCode::OK, Some(&body)).unwrap();
         assert_eq!(
             result,
-            json!([{"id":1,"name":"Notes","slug":"notes","namespace":null}])
+            json!([{"id":1,"name":"Notes","slug":"notes"}])
         );
         for body in [json!({}), json!({"data":{}}), json!({"data":[{"id":0}]})] {
             assert!(project(Query::Books, StatusCode::OK, Some(&body)).is_err());

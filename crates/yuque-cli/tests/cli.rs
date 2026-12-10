@@ -31,3 +31,17 @@ fn rejects_invalid_arguments() {
         assert!(!out.stderr.is_empty());
     }
 }
+
+#[test]
+fn rejects_invalid_resource_ids_before_network_access() {
+    for args in [
+        &["book", "toc", "0", "--json"][..],
+        &["book", "get", "../mine", "--json"][..],
+        &["doc", "list", "-1", "--json"][..],
+        &["doc", "get", "1", "https://example.org", "--json"][..],
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty());
+    }
+}

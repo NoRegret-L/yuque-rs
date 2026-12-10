@@ -11,13 +11,21 @@ use std::{io, time::Duration};
 pub(crate) enum Route {
     User,
     Books,
+    Toc(u64),
+    Docs(u64),
+    Doc { book: u64, doc: u64 },
 }
 
 impl Route {
-    fn url(self) -> &'static str {
+    fn url(self) -> String {
         match self {
-            Self::User => "https://www.yuque.com/api/mine",
-            Self::Books => "https://www.yuque.com/api/mine/books",
+            Self::User => "https://www.yuque.com/api/mine".into(),
+            Self::Books => "https://www.yuque.com/api/mine/books".into(),
+            Self::Toc(book) => format!("https://www.yuque.com/api/catalog_nodes?book_id={book}"),
+            Self::Docs(book) => format!("https://www.yuque.com/api/docs?book_id={book}"),
+            Self::Doc { book, doc } => {
+                format!("https://www.yuque.com/api/docs/{doc}?book_id={book}")
+            }
         }
     }
 }

@@ -1,4 +1,9 @@
-use reqwest::{blocking::Client, header::{HeaderValue, ACCEPT, COOKIE, CACHE_CONTROL}, redirect::Policy, StatusCode};
+use reqwest::{
+    StatusCode,
+    blocking::Client,
+    header::{ACCEPT, CACHE_CONTROL, COOKIE, HeaderValue},
+    redirect::Policy,
+};
 use std::{io, time::Duration};
 
 const ENDPOINT: &str = "https://www.yuque.com/api/mine";
@@ -36,8 +41,8 @@ fn cookie_header(cookie: &str) -> io::Result<HeaderValue> {
     if cookie.trim().is_empty() || !cookie.contains('=') || cookie.contains(['\r', '\n']) {
         return Err(io::Error::other("Invalid Cookie header"));
     }
-    let mut value = HeaderValue::from_str(cookie)
-        .map_err(|_| io::Error::other("Invalid Cookie header"))?;
+    let mut value =
+        HeaderValue::from_str(cookie).map_err(|_| io::Error::other("Invalid Cookie header"))?;
     value.set_sensitive(true);
     Ok(value)
 }
@@ -50,8 +55,14 @@ fn classify(status: StatusCode, body: Option<&serde_json::Value>) -> Session {
         return Session::Indeterminate;
     }
     if let Some(user) = body.and_then(|value| value.get("data")) {
-        if user.get("id").and_then(|id| id.as_u64()).is_some_and(|id| id > 0 && id <= 9_007_199_254_740_991)
-            && user.get("login").and_then(|login| login.as_str()).is_some_and(|login| !login.trim().is_empty())
+        if user
+            .get("id")
+            .and_then(|id| id.as_u64())
+            .is_some_and(|id| id > 0 && id <= 9_007_199_254_740_991)
+            && user
+                .get("login")
+                .and_then(|login| login.as_str())
+                .is_some_and(|login| !login.trim().is_empty())
         {
             return Session::Authenticated;
         }
@@ -67,7 +78,8 @@ fn verify(cookie: &str) -> io::Result<Session> {
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|_| io::Error::other("HTTP client unavailable"))?;
-    let response = client.get(ENDPOINT)
+    let response = client
+        .get(ENDPOINT)
         .header(COOKIE, header)
         .header(ACCEPT, "application/json")
         .header(CACHE_CONTROL, "no-store")
@@ -95,7 +107,8 @@ pub fn check(action: Action) -> io::Result<Session> {
             let cookie = rpassword::prompt_password("Paste your Yuque Cookie header (hidden): ")?;
             let state = verify(&cookie)?;
             if state == Session::Authenticated {
-                entry.set_password(&cookie)
+                entry
+                    .set_password(&cookie)
                     .map_err(|_| io::Error::other("Could not store credential"))?;
             }
             Ok(state)
@@ -120,12 +133,30 @@ mod tests {
     #[test]
     fn response_requires_explicit_identity() {
         let valid = json!({"data":{"id":1,"login":"user"}});
-        assert_eq!(classify(StatusCode::OK, Some(&valid)), Session::Authenticated);
-        for invalid in [json!({}), json!({"data":[]}), json!({"data":{"id":0,"login":"user"}}), json!({"data":{"id":1,"login":" "}})] {
-            assert_eq!(classify(StatusCode::OK, Some(&invalid)), Session::Indeterminate);
+        assert_eq!(
+            classify(StatusCode::OK, Some(&valid)),
+            Session::Authenticated
+        );
+        for invalid in [
+            json!({}),
+            json!({"data":[]}),
+            json!({"data":{"id":0,"login":"user"}}),
+            json!({"data":{"id":1,"login":" "}}),
+        ] {
+            assert_eq!(
+                classify(StatusCode::OK, Some(&invalid)),
+                Session::Indeterminate
+            );
         }
-        assert_eq!(classify(StatusCode::UNAUTHORIZED, None), Session::Unauthenticated);
-        for status in [StatusCode::FOUND, StatusCode::FORBIDDEN, StatusCode::INTERNAL_SERVER_ERROR] {
+        assert_eq!(
+            classify(StatusCode::UNAUTHORIZED, None),
+            Session::Unauthenticated
+        );
+        for status in [
+            StatusCode::FOUND,
+            StatusCode::FORBIDDEN,
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ] {
             assert_eq!(classify(status, Some(&valid)), Session::Indeterminate);
         }
     }

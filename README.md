@@ -2,6 +2,18 @@
 
 Experimental Rust CLI for authorized access to your own Yuque account without an OpenAPI token.
 
+## Windows installation (Scoop)
+
+After the first stable tagged release publishes its manifest to the repository:
+
+```powershell
+scoop bucket add yuque-rs https://github.com/NoRegret-L/yuque-rs
+scoop install yuque-rs/yuque
+scoop update yuque
+```
+
+Windows x64 only for now. The release workflow builds once, packages a ZIP containing yuque.exe, computes SHA256, publishes the manifest and updates the bucket. No installation scripts or credential migration are needed. Until a release exists, use CI preview artifacts.
+
 ## P1 preview
 
 Sign in to Yuque yourself. Supply your own Cookie request header at the hidden terminal prompt. Do not pass it on the command line, share it, or commit it.

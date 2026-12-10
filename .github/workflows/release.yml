@@ -55,7 +55,11 @@ jobs:
             test "$GITHUB_REF_NAME" = "v${version#yuque }"
           fi
           mkdir -p dist
-          tar -czf "dist/yuque-$TARGET.tar.gz" -C "target/$TARGET/release" "$BINARY"
+          if [[ "$TARGET" == x86_64-pc-windows-msvc ]]; then
+            python -m zipfile -c "dist/yuque-$TARGET.zip" "$path"
+          else
+            tar -czf "dist/yuque-$TARGET.tar.gz" -C "target/$TARGET/release" "$BINARY"
+          fi
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: yuque-${{ matrix.target }}
@@ -71,6 +75,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          fetch-depth: 0
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: yuque-*
@@ -81,9 +89,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cd dist
-          for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc aarch64-apple-darwin x86_64-apple-darwin; do
-            test -s "yuque-$target.tar.gz"
+          git merge-base --is-ancestor "$GITHUB_SHA" HEAD
+          for target in x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin; do
+            test -s "dist/yuque-$target.tar.gz"
           done
-          sha256sum *.tar.gz > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes *.tar.gz SHA256SUMS
+          test -s dist/yuque-x86_64-pc-windows-msvc.zip
+          python scripts/scoop_manifest.py dist/yuque-x86_64-pc-windows-msvc.zip "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" bucket/yuque.json
+          (cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes dist/*.tar.gz dist/*.zip dist/SHA256SUMS bucket/yuque.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bucket/yuque.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(scoop): publish $GITHUB_REF_NAME"
+            git push origin HEAD:main
+          fi

@@ -1,17 +1,16 @@
 use std::{env, process::ExitCode};
 use yuque_core::auth::{self, Action, Session};
 
-const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Show dedicated browser profile path\n  auth login         Open browser for manual sign-in\n  auth status        Verify session online\n  auth logout        Sign out manually and verify\n  auth status --json Print session state as JSON\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
+const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Check OS credential store\n  auth login         Enter Cookie securely\n  auth status        Verify session online\n  auth logout        Remove local credential\n  auth status --json Print session state as JSON\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         [] | ["help" | "-h" | "--help"] => println!("{HELP}"),
         ["-V" | "--version"] => println!("yuque {}", env!("CARGO_PKG_VERSION")),
-        ["doctor"] => match auth::profile_path() {
-            Ok(path) => println!("Dedicated profile: {}", path.display()),
+        ["doctor"] => match auth::doctor() {
+            Ok(()) => println!("Credential store available"),
             Err(_) => return ExitCode::from(1),
         },
         ["auth", "login"]
@@ -23,7 +22,7 @@ async fn main() -> ExitCode {
                 "logout" => Action::Logout,
                 _ => Action::Status,
             };
-            let state = match auth::check(action).await {
+            let state = match auth::check(action) {
                 Ok(state) => state,
                 Err(error) => {
                     eprintln!("{error}");

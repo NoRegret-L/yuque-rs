@@ -4,7 +4,7 @@ Experimental Rust CLI for authorized access to your own Yuque account without an
 
 ## P1 preview
 
-Install Chrome or Chromium. Rustup selects the pinned development toolchain.
+Sign in to Yuque yourself. Supply your own Cookie request header at the hidden terminal prompt. Do not pass it on the command line, share it, or commit it.
 
 ```sh
 cargo run --locked -p yuque-cli -- doctor
@@ -13,18 +13,12 @@ cargo run --locked -p yuque-cli -- auth status --json
 cargo run --locked -p yuque-cli -- auth logout
 ```
 
-Sign in manually and press Enter in the terminal. Authentication is probed using a same-origin read-only request to /api/mine, with only a session-state code returned to Rust. No raw cookies are exported. A 401 is unauthenticated; malformed responses, redirects and transport failures are indeterminate. The non-public endpoint and response schema require real-account validation.
+The CLI verifies identity with a read-only HTTPS request to /api/mine, disables redirects and automatic proxy discovery, and stores verified credentials in the OS credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service). Linux needs an available, unlocked Secret Service. There is no plaintext fallback. Logout removes the local credential; it does not revoke the server-side session. Sign out on Yuque itself to invalidate the session where supported.
 
-A dedicated per-user browser profile retains the browser session. Do not share or back up this directory to public or cloud repositories. On Unix the directory must be private (0700); on Windows it relies on the user profile's ACL. An OS file lock serializes cooperating yuque-rs processes. Do not launch another browser using this profile. Logout opens the dedicated browser for normal website sign-out and succeeds only after an explicit unauthenticated result. It does not delete the profile. The identity schema is experimental; unfamiliar responses fail closed.
-
-Exit codes: 0 authenticated/success, 1 indeterminate/error, 2 invalid arguments, 3 unauthenticated (status/login); logout returns 0 only for unauthenticated.
+Exit codes: 0 authenticated/success, 1 indeterminate/error, 2 invalid arguments, 3 unauthenticated. The non-public endpoint and response schema still need real-account validation.
 
 ## Development
 
-Core and CLI share one Cargo workspace. CI runs offline tests, formatting and Clippy, with dependency caching restored for P1. CI uses the committed Cargo.lock and strict formatting. Browser automation defaults are disabled to retain normal browser credential protection and phishing defenses. No P1 release yet. No document writes or MCP adapter are implemented.
+Use the committed Cargo.lock and run cargo fmt, Clippy and workspace tests. Preview binaries are intended for Linux x64, Windows x64 and macOS ARM64 via PR CI. No official release or document writes yet.
 
 License selection pending maintainer decision.
-
-## Preview validation
-
-PR CI runs the production JavaScript probe against loopback HTTP fixtures (Node is a test-only dependency supplied by the runner), then builds debug preview binaries for Linux x64, Windows x64 and macOS ARM64 after the Linux quality gate. The preview jobs also exercise native file locking. Download the matching artifact from the successful PR workflow run. No official release is published. Real Yuque identity response and browser login remain unverified.

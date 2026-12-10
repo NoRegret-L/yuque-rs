@@ -51,7 +51,6 @@ jobs:
           path="target/$TARGET/release/$BINARY"
           version=$("$path" --version)
           "$path" --help
-          "$path" status
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             test "$GITHUB_REF_NAME" = "v${version#yuque }"
           fi

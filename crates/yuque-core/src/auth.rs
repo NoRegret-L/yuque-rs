@@ -1,13 +1,7 @@
-use chromiumoxide::{Browser, BrowserConfig, Page};
-use directories::ProjectDirs;
-use futures::StreamExt;
-use std::{fs, io, path::PathBuf, time::Duration};
+use reqwest::{blocking::Client, header::{HeaderValue, ACCEPT, COOKIE, CACHE_CONTROL}, redirect::Policy, StatusCode};
+use std::{io, time::Duration};
 
-mod profile;
-use profile::ProfileLock;
-
-const HOME: &str = "https://www.yuque.com/";
-const PROBE: &str = include_str!("probe.js");
+const ENDPOINT: &str = "https://www.yuque.com/api/mine";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Session {
@@ -26,57 +20,6 @@ impl Session {
     }
 }
 
-fn classify(code: u8) -> Session {
-    match code {
-        1 => Session::Authenticated,
-        2 => Session::Unauthenticated,
-        _ => Session::Indeterminate,
-    }
-}
-
-pub fn profile_path() -> io::Result<PathBuf> {
-    ProjectDirs::from("com", "NoRegret-L", "yuque-rs")
-        .map(|p| p.data_local_dir().join("browser-profile"))
-        .filter(|p| p.is_absolute())
-        .ok_or_else(|| io::Error::other("No absolute user data directory"))
-}
-
-fn ensure_profile(path: &std::path::Path) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    match builder.create(path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e),
-    }
-    let meta = fs::symlink_metadata(path)?;
-    if !meta.is_dir() || meta.file_type().is_symlink() {
-        return Err(io::Error::other("Profile must be a real directory"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if meta.permissions().mode() & 0o077 != 0 {
-            return Err(io::Error::other("Profile directory must have mode 0700"));
-        }
-    }
-    Ok(())
-}
-
-async fn probe(page: &Page) -> Session {
-    match page.evaluate_function(PROBE).await {
-        Ok(result) => classify(result.into_value::<u8>().unwrap_or(0)),
-        Err(_) => Session::Indeterminate,
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     Login,
@@ -84,103 +27,114 @@ pub enum Action {
     Logout,
 }
 
-pub async fn check(action: Action) -> io::Result<Session> {
-    let path = profile_path()?;
-    if action != Action::Login && !path.try_exists()? {
-        return Ok(Session::Unauthenticated);
+fn credential() -> io::Result<keyring::Entry> {
+    keyring::Entry::new("yuque-rs", "session")
+        .map_err(|_| io::Error::other("Credential store unavailable"))
+}
+
+fn cookie_header(cookie: &str) -> io::Result<HeaderValue> {
+    if cookie.trim().is_empty() || !cookie.contains('=') || cookie.contains(['\r', '\n']) {
+        return Err(io::Error::other("Invalid Cookie header"));
     }
-    ensure_profile(&path)?;
-    let _lock = ProfileLock::acquire(&path)?;
-    let mut config = BrowserConfig::builder()
-        .user_data_dir(&path)
-        .disable_default_args()
-        .arg("--no-first-run")
-        .arg("--disable-sync")
-        .port(0)
-        .arg("--remote-debugging-address=127.0.0.1")
-        .respect_https_errors();
-    if action != Action::Status {
-        config = config.with_head();
+    let mut value = HeaderValue::from_str(cookie)
+        .map_err(|_| io::Error::other("Invalid Cookie header"))?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+fn classify(status: StatusCode, body: Option<&serde_json::Value>) -> Session {
+    if status == StatusCode::UNAUTHORIZED {
+        return Session::Unauthenticated;
     }
-    let config = config
+    if !status.is_success() {
+        return Session::Indeterminate;
+    }
+    if let Some(user) = body.and_then(|value| value.get("data")) {
+        if user.get("id").and_then(|id| id.as_u64()).is_some_and(|id| id > 0 && id <= 9_007_199_254_740_991)
+            && user.get("login").and_then(|login| login.as_str()).is_some_and(|login| !login.trim().is_empty())
+        {
+            return Session::Authenticated;
+        }
+    }
+    Session::Indeterminate
+}
+
+fn verify(cookie: &str) -> io::Result<Session> {
+    let header = cookie_header(cookie)?;
+    let client = Client::builder()
+        .redirect(Policy::none())
+        .no_proxy()
+        .timeout(Duration::from_secs(30))
         .build()
-        .map_err(|_| io::Error::other("Browser configuration failed"))?;
-    let (mut browser, mut handler) = Browser::launch(config).await.map_err(|_| {
-        io::Error::other("Could not launch Chrome/Chromium; close other yuque sessions")
-    })?;
-    let task = tokio::spawn(async move {
-        while let Some(event) = handler.next().await {
-            if event.is_err() {
-                break;
-            }
-        }
-    });
-    let result = async {
-        if action != Action::Status {
-            let page = browser
-                .new_page(HOME)
-                .await
-                .map_err(|_| io::Error::other("Could not open Yuque"))?;
-            page.bring_to_front()
-                .await
-                .map_err(|_| io::Error::other("Could not activate browser"))?;
-            if action == Action::Login {
-                eprintln!("Sign in to Yuque in the browser, then press Enter here to verify.");
-            } else {
-                eprintln!("Sign out using Yuque's website, then press Enter here to verify.");
-            }
-            let mut line = String::new();
-            if io::stdin().read_line(&mut line)? == 0 {
-                return Err(io::Error::other("Operation cancelled"));
-            }
-        }
-        let page = browser
-            .new_page(HOME)
-            .await
-            .map_err(|_| io::Error::other("Could not open verification page"))?;
-        Ok(probe(&page).await)
+        .map_err(|_| io::Error::other("HTTP client unavailable"))?;
+    let response = client.get(ENDPOINT)
+        .header(COOKIE, header)
+        .header(ACCEPT, "application/json")
+        .header(CACHE_CONTROL, "no-store")
+        .send()
+        .map_err(|_| io::Error::other("Session verification request failed"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Ok(classify(status, None));
     }
-    .await;
-    // Browser close flushes its own profile. Never export cookies or page data.
-    let closed = tokio::time::timeout(Duration::from_secs(15), async {
-        browser
-            .close()
-            .await
-            .map_err(|_| io::Error::other("Browser close failed"))?;
-        browser
-            .wait()
-            .await
-            .map_err(|_| io::Error::other("Browser wait failed"))?;
-        Ok::<(), io::Error>(())
-    })
-    .await;
-    if !matches!(closed, Ok(Ok(()))) {
-        let _ = tokio::time::timeout(Duration::from_secs(15), async {
-            let _ = browser.kill().await;
-            let _ = browser.wait().await;
-        })
-        .await;
-        task.abort();
-        return Err(io::Error::other("Browser did not close cleanly"));
+    let body = response.json::<serde_json::Value>().ok();
+    Ok(classify(status, body.as_ref()))
+}
+
+pub fn doctor() -> io::Result<()> {
+    match credential()?.get_password() {
+        Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(_) => Err(io::Error::other("Credential store unavailable")),
     }
-    task.abort();
-    result
+}
+
+pub fn check(action: Action) -> io::Result<Session> {
+    let entry = credential()?;
+    match action {
+        Action::Login => {
+            let cookie = rpassword::prompt_password("Paste your Yuque Cookie header (hidden): ")?;
+            let state = verify(&cookie)?;
+            if state == Session::Authenticated {
+                entry.set_password(&cookie)
+                    .map_err(|_| io::Error::other("Could not store credential"))?;
+            }
+            Ok(state)
+        }
+        Action::Status => match entry.get_password() {
+            Ok(cookie) => verify(&cookie),
+            Err(keyring::Error::NoEntry) => Ok(Session::Unauthenticated),
+            Err(_) => Err(io::Error::other("Could not read credential")),
+        },
+        Action::Logout => match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(Session::Unauthenticated),
+            Err(_) => Err(io::Error::other("Could not delete credential")),
+        },
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
-    fn mock_probe_outcomes_fail_closed() {
-        for (code, expected) in [
-            (1, Session::Authenticated),
-            (2, Session::Unauthenticated),
-            (0, Session::Indeterminate),
-            (3, Session::Indeterminate),
-            (255, Session::Indeterminate),
-        ] {
-            assert_eq!(classify(code), expected);
+    fn response_requires_explicit_identity() {
+        let valid = json!({"data":{"id":1,"login":"user"}});
+        assert_eq!(classify(StatusCode::OK, Some(&valid)), Session::Authenticated);
+        for invalid in [json!({}), json!({"data":[]}), json!({"data":{"id":0,"login":"user"}}), json!({"data":{"id":1,"login":" "}})] {
+            assert_eq!(classify(StatusCode::OK, Some(&invalid)), Session::Indeterminate);
         }
+        assert_eq!(classify(StatusCode::UNAUTHORIZED, None), Session::Unauthenticated);
+        for status in [StatusCode::FOUND, StatusCode::FORBIDDEN, StatusCode::INTERNAL_SERVER_ERROR] {
+            assert_eq!(classify(status, Some(&valid)), Session::Indeterminate);
+        }
+    }
+
+    #[test]
+    fn cookie_rejects_header_injection() {
+        for invalid in ["", " ", "invalid", "a=b\r\nX-Test: bad"] {
+            assert!(cookie_header(invalid).is_err());
+        }
+        assert!(cookie_header("a=b; c=d").unwrap().is_sensitive());
     }
 }

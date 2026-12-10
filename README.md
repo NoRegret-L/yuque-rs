@@ -1,35 +1,24 @@
 # yuque-rs
 
-Rust CLI-first foundation for Yuque. Goal: access your own Yuque documents using an authorized browser session without an OpenAPI token.
+Experimental Rust CLI for authorized access to your own Yuque account without an OpenAPI token.
 
-**P0 only:** offline CLI, shared core, tests, CI and tag-triggered release pipeline. No login, document access, MCP server or session storage is implemented yet.
+## P1 preview
 
-## Run
-
-Rustup selects the pinned development toolchain (1.100.1). The declared minimum Rust version is 1.85; it is not independently tested yet.
+Sign in to Yuque yourself. Supply your own Cookie request header at the hidden terminal prompt. Do not pass it on the command line, share it, or commit it.
 
 ```sh
-cargo run --locked -p yuque-cli -- --help
-cargo run --locked -p yuque-cli -- status
-cargo test --workspace --locked
+cargo run --locked -p yuque-cli -- doctor
+cargo run --locked -p yuque-cli -- auth login
+cargo run --locked -p yuque-cli -- auth status --json
+cargo run --locked -p yuque-cli -- auth logout
 ```
 
-## Architecture
+The CLI verifies identity with a read-only HTTPS request to /api/mine, disables redirects and automatic proxy discovery, and stores verified credentials in the OS credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service). Linux needs an available, unlocked Secret Service. There is no plaintext fallback. Logout removes the local credential; it does not revoke the server-side session. Sign out on Yuque itself to invalidate the session where supported.
 
-- yuque-core: shared domain logic.
-- yuque-cli: executable named yuque; CLI-first adapter.
-- Future authentication and MCP adapters will reuse the core; no placeholder crates or dependencies.
+Exit codes: 0 authenticated/success, 1 indeterminate/error, 2 invalid arguments, 3 unauthenticated. The non-public endpoint and response schema were validated on Windows x64 with a real account on 2026-12-10. They may change without notice. Native credential-store and real-account smoke tests on macOS and Linux remain pending.
 
-P0 has no third-party Rust dependencies. Evaluate clap when nested commands arrive; evaluate reqwest, keyring, browser automation and rmcp only when their functionality is implemented. Do not commit browser credentials or session data.
+## Development
 
-## CI and release
-
-CI uses Linux for formatting, Clippy and tests, cancelling superseded runs. P0's initial cache saved only 937 bytes and took about four seconds to initialize, so dependency caching is deferred until external crates are introduced. Clippy and tests remain separate quality gates (check metadata cannot replace test linking). Actions are pinned to full commit SHAs, checkout credentials are not persisted, and Dependabot proposes grouped Actions updates weekly.
-
-Cross-platform release compilation is reserved for version tags or manual dry runs. Manual dispatch never publishes a release. Update the workspace version and lockfile together before tagging. Release builds smoke-test the binaries, check the tag version and publish archives with SHA256 checksums. Only the publish job has write access. No release tag is created by initialization.
-
-## Next
-
-P1: verify authorized browser login and session storage before adding document operations. Default to read-only access. Non-public Yuque interfaces may change.
+Use the committed Cargo.lock and run cargo fmt, Clippy and workspace tests. Preview binaries for Linux x64, Windows x64 and macOS ARM64 have passed PR CI. In PowerShell, invoke a downloaded executable as `.\yuque.exe` unless it is on PATH. No official release or document writes yet.
 
 License selection pending maintainer decision.

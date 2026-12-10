@@ -23,15 +23,8 @@ fn help_and_version() {
 }
 
 #[test]
-fn status_is_explicitly_offline() {
-    let out = run(&["status"]);
-    assert!(out.status.success());
-    assert!(String::from_utf8_lossy(&out.stdout).contains("not implemented"));
-}
-
-#[test]
 fn rejects_invalid_arguments() {
-    for args in [&["unknown"][..], &["status", "extra"][..]] {
+    for args in [&["unknown"][..], &["auth", "status", "extra"][..]] {
         let out = run(args);
         assert_eq!(out.status.code(), Some(2));
         assert!(out.stdout.is_empty());

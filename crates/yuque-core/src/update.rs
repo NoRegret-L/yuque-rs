@@ -79,7 +79,9 @@ fn verify_published(result: io::Result<Value>, previous: &Value, body: &str) -> 
 
 fn prepared(snapshot: &Value, book: u64, doc: u64) -> io::Result<Value> {
     let version = plan(snapshot)?;
-    let body = snapshot["edit"]["body_asl"].as_str().ok_or_else(|| invalid("Missing Lake body"))?;
+    let body = snapshot["edit"]["body_asl"]
+        .as_str()
+        .ok_or_else(|| invalid("Missing Lake body"))?;
     validate_body(body)?;
     Ok(json!({
         "book_id": book,
@@ -403,7 +405,10 @@ mod tests {
         assert_eq!(result["doc_id"], 7);
         assert_eq!(result["draft_version"], 3);
         assert_eq!(result["lake"], body);
-        assert_eq!(result["body_sha256"], format!("{:x}", Sha256::digest(body.as_bytes())));
+        assert_eq!(
+            result["body_sha256"],
+            format!("{:x}", Sha256::digest(body.as_bytes()))
+        );
         snapshot["edit"]["body_draft_asl"] = json!("changed");
         assert!(prepared(&snapshot, 2, 7).is_err());
     }

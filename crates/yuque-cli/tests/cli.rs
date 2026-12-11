@@ -172,7 +172,9 @@ fn p4_stdin_creation_and_prepare_validate_before_network() {
     use std::process::Stdio;
 
     let child = Command::new(env!("CARGO_BIN_EXE_yuque"))
-        .args(["doc", "create", "1", "--title", "Example", "--stdin", "--json"])
+        .args([
+            "doc", "create", "1", "--title", "Example", "--stdin", "--json",
+        ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

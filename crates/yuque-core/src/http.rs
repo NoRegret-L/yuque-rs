@@ -95,6 +95,8 @@ pub(crate) fn get(cookie: &str, route: Route<'_>) -> io::Result<(StatusCode, Opt
 fn client() -> io::Result<Client> {
     Client::builder()
         .redirect(Policy::none())
+        .retry(reqwest::retry::never())
+        .https_only(true)
         .no_proxy()
         .timeout(Duration::from_secs(30))
         .build()

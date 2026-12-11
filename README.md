@@ -12,7 +12,7 @@ scoop install yuque-rs/yuque
 scoop update yuque
 ```
 
-Windows x64 only for now. The release workflow builds once, packages a ZIP containing yuque.exe, computes SHA256, publishes the manifest and updates the bucket. No installation scripts or credential migration are needed. The first preview was installed successfully via Scoop; preview.2 upgrade succeeded; stable release automation still needs validation.
+Windows x64 only for now. The release workflow builds once, packages a ZIP containing yuque.exe, computes SHA256, publishes the manifest and updates the bucket. No installation scripts or credential migration are needed. Windows preview installation and upgrades have been validated; stable release automation still needs validation.
 
 ## P1 preview
 
@@ -74,7 +74,7 @@ yuque doc update <book-id> <doc-id> --lake replacement.lake --backup new-snapsho
 yuque doc update <book-id> <doc-id> --lake replacement.lake --backup new-snapshot.json --apply --json
 ```
 
-Default is read-only preflight. Explicit --apply requires a new backup, checks the snapshot again, saves a native Lake draft with draft_version, verifies draft bytes and publishes, then checks published bytes. Rejects divergent drafts, non-Lake documents and unchanged content. No Markdown replacement, automatic rollback or retry. The Lake prefix is only a format guard, not full schema validation. Server enforcement of revision conflicts, publication races and exact serialization remain unverified. Use only disposable documents without concurrent editors. Errors after saving may leave an unpublished draft; inspect before retrying. Reference: [applyLakeDoc](https://github.com/c-sunc6/yuque-cookie-plugin/blob/main/src/client-cookie.ts).
+Default is read-only preflight. Explicit --apply requires a new backup, checks the snapshot again, saves a native Lake draft with draft_version, verifies draft bytes and publishes, then checks published bytes. Rejects divergent drafts, non-Lake documents and unchanged content. No Markdown replacement, automatic rollback or retry. The Lake prefix is only a format guard, not full schema validation. Real-account Lake save, publish, backup and Markdown readback succeeded on Windows x64. Server enforcement of revision conflicts and publication races remain unverified. The CLI also compares published and edit content before saving and checks the snapshot again before publishing. Automatic HTTP retries are disabled. Use only disposable documents without concurrent editors. Errors after saving may leave an unpublished draft; inspect before retrying. Reference: [applyLakeDoc](https://github.com/c-sunc6/yuque-cookie-plugin/blob/main/src/client-cookie.ts).
 
 ## Automated previews
 
@@ -82,6 +82,6 @@ Pushes to the maintainer's preview/* branches run Windows CI and publish the exa
 
 ## Development
 
-Use the committed Cargo.lock and run cargo fmt, Clippy and workspace tests. Current CI and binary distribution target Windows x64 only. macOS and Linux builds and native credential-store validation are paused; portable source code is retained. In PowerShell, invoke a downloaded executable as `.\yuque.exe` unless it is on PATH. No stable release or document updates yet.
+Use the committed Cargo.lock and run cargo fmt --all, Clippy and workspace tests. Before pushing, run cargo fmt --all -- --check. Current CI and binary distribution target Windows x64 only. macOS and Linux builds and native credential-store validation are paused; portable source code is retained. In PowerShell, invoke a downloaded executable as `.\yuque.exe` unless it is on PATH. No stable release yet; document updates are experimental.
 
 License selection pending maintainer decision.

@@ -36,6 +36,9 @@ fn payload(book: u64, title: &str, body: &str) -> io::Result<Value> {
 }
 
 pub(crate) fn load(path: &Path) -> io::Result<String> {
+    if !path.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        return Err(invalid("Expected a regular input file"));
+    }
     let file = File::open(path).map_err(|_| invalid("Cannot open input file"))?;
     if !file.metadata()?.is_file() {
         return Err(invalid("Expected a regular input file"));

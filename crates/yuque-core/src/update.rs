@@ -25,12 +25,23 @@ fn plan(snapshot: &Value, body: &str) -> io::Result<u64> {
             "Missing or divergent draft; refusing replacement",
         ));
     }
+    if !matches_published(&snapshot["published"], current.unwrap_or_default()) {
+        return Err(io::Error::other("Published content differs from edit content"));
+    }
     if snapshot["published"]["title"] != edit["title"] {
         return Err(io::Error::other("Published and edit titles differ"));
     }
     edit["draft_version"]
         .as_u64()
         .ok_or_else(|| io::Error::other("Missing draft version"))
+}
+
+fn matches_published(published: &Value, body: &str) -> bool {
+    ["content", "body_asl", "body"]
+        .iter()
+        .filter_map(|key| published[*key].as_str())
+        .find(|text| !text.is_empty())
+        == Some(body)
 }
 
 fn check_status(status: StatusCode, phase: &str) -> io::Result<()> {
@@ -87,15 +98,18 @@ pub fn update(
     {
         return Err(io::Error::other("Draft readback mismatch; not publishing"));
     }
+    let latest = backup::capture(&cookie, book, doc)
+        .map_err(|_| io::Error::other("Prepublish check failed; not publishing"))?;
+    if latest["published"] != snapshot["published"] || latest["edit"] != saved {
+        return Err(io::Error::other("Document changed before publish; not publishing"));
+    }
     let (status, _) = http::publish(&cookie, doc)?;
     check_status(status, "Publish")?;
     let (status, response) = http::get(&cookie, http::Route::Doc { book, doc })?;
     let result = read::project(read::Query::Doc { book, doc }, status, response.as_ref())?;
     if result["title"] != snapshot["published"]["title"]
         || result["format"] != "lake"
-        || !["body_asl", "content", "body"]
-            .iter()
-            .any(|key| result[*key].as_str() == Some(&body))
+        || !matches_published(&result, &body)
     {
         return Err(io::Error::other(
             "Publish outcome not verified; inspect document and backup before retrying",
@@ -109,10 +123,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn published_content_cannot_be_masked_by_secondary_field() {
+        let published = json!({"content":"changed","body_asl":"old"});
+        assert!(!matches_published(&published, "old"));
+        assert!(matches_published(&published, "changed"));
+        assert!(check_status(StatusCode::CONFLICT, "Draft save").is_err());
+    }
+
+    #[test]
     fn plan_rejects_unpublished_changes_and_non_lake_input() {
-        let mut s = json!({"published":{"title":"Example"},"edit":{"title":"Example","format":"lake","draft_version":0,"body_asl":"old","body_draft_asl":"old"}});
+        let mut s = json!({"published":{"title":"Example","content":"old"},"edit":{"title":"Example","format":"lake","draft_version":0,"body_asl":"old","body_draft_asl":"old"}});
         assert_eq!(plan(&s, "<!doctype lake><p>new</p>").unwrap(), 0);
         assert!(plan(&s, "# Markdown").is_err());
+        s["published"]["content"] = json!("other");
+        assert!(plan(&s, "<!doctype lake><p>new</p>").is_err());
+        s["published"]["content"] = json!("old");
         s["edit"]["body_draft_asl"] = json!("other");
         assert!(plan(&s, "<!doctype lake><p>new</p>").is_err());
     }

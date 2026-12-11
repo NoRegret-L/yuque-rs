@@ -189,8 +189,14 @@ pub(crate) fn project(
                 "data": result
             }))
         }
-        Query::Doc { doc, .. } | Query::Markdown { doc, .. } => {
+        Query::Doc { book, doc } | Query::Markdown { book, doc } => {
             validate_doc(data)?;
+            if data
+                .get("book_id")
+                .is_some_and(|id| id.as_u64() != Some(book))
+            {
+                return Err(io::Error::other("Yuque book ID mismatch"));
+            }
             if data["id"].as_u64() != Some(doc) {
                 return Err(io::Error::other("Yuque document ID mismatch"));
             }

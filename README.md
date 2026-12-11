@@ -49,7 +49,7 @@ yuque doc get <book-id> <doc-id> --markdown --json
 
 These commands return only selected identity/book metadata as JSON on stdout. Errors go to stderr; exit 3 means missing or rejected credentials. Book listing represents the response of the personal-books endpoint, not a guarantee of exhaustive team or paginated results. Windows real-account validation of user and personal book listing succeeded (41 books returned). Book get selects metadata from the personal listing, not an independent detail endpoint. The unsupported namespace field has been removed. Windows real-account tests also verified book metadata, TOC, document listing and Lake content reading. Search defaults to related; use --scope public for public documents; unfiltered search is unsupported. Supply scope only through the flag, not raw is:related/is:public terms. Related cannot be combined with url: because upstream ignores the URL filter. Search returns one upstream page; total remains null when unavailable. The scope field describes the requested scope, not independently verified access permissions. doc list returns only the upstream response, with total when provided, and does not claim complete pagination. Optional doc list --check compares listed IDs with the catalog and reports missing IDs and duplicates; it does not prove that off-catalog documents are complete or fetch extra pages. Optional doc get --markdown requests upstream mode=markdown and maps the documented sourcecode string to body with body_format=markdown; format remains the original document format. Missing sourcecode is an error, not a silent raw-content fallback. Windows real-account validation confirmed Markdown retrieval; conversion fidelity for special cards is not guaranteed. HTTP JSON responses are limited to 32 MiB (explicit memory budget); oversized responses fail without returning truncated data.
 
-Web API references: [yuque-cookie-plugin](https://github.com/c-sunc6/yuque-cookie-plugin), [yuque-cli](https://pypi.org/project/yuque-cli/0.1.0/). Additional Web API route reference: [yuque-ai-mcp](https://github.com/yehuoshun/yuque-ai-mcp/tree/main/server/src/web-doc). MCP will wrap CLI commands, not duplicate the HTTP layer.
+Web API references: [yuque-cookie-plugin](https://github.com/c-sunc6/yuque-cookie-plugin), [yuque-cli](https://pypi.org/project/yuque-cli/0.1.0/). Additional Web API route reference: [yuque-ai-mcp](https://github.com/yehuoshun/yuque-ai-mcp/tree/main/server/src/web-doc). MCP wraps CLI commands, not the HTTP layer.
 
 ## P3.1 experimental creation
 
@@ -80,7 +80,21 @@ Default is read-only preflight. Explicit --apply requires a new backup, checks t
 
 Windows CI covers existing backup preservation, local Lake input rejection, uncertain publish readback, and ordered update execution with injected failures and conflicts. The scripted transaction tests establish client-side sequencing, not server atomicity.
 
-For automation, successful JSON is written to stdout; errors are written to stderr with a nonzero exit status. A write-related error does not establish that no remote mutation occurred. Inspect the document and backup before any retry. P4 should start with read-only MCP tools wrapping the CLI; write exposure requires a separate safety review. Do not pass cookies to MCP or expose credentials in tool results.
+For automation, successful JSON is written to stdout; errors are written to stderr with a nonzero exit status. A write-related error does not establish that no remote mutation occurred. Inspect the document and backup before any retry. P4 targets full document editing through an embedded Rust MCP server; no separate MCP binary or updater. Do not pass cookies to MCP or expose credentials in tool results.
+
+## P4 embedded MCP (development)
+
+`yuque mcp` starts a local stdio server in the same executable, using the official Rust rmcp SDK. It dispatches argument arrays to the current executable without a shell. Protocol stdout is isolated from CLI output.
+
+Read tools support existing JSON queries and `doc prepare <book> <doc> --json`, which returns checked native Lake bytes, document identity, draft version and SHA256. The write route is explicitly enabled by `yuque mcp --allow-write`; configure the client to request human approval for every write. The flag is a local opt-in, not proof of per-call approval. This initial write route supports Markdown creation through bounded stdin, not arbitrary filesystem paths. Update and restore exposure remain gated until version binding, protected Lake node editing and automatic private backups are implemented and tested. Never automatically retry uncertain writes.
+
+Example client configuration (manual):
+
+```json
+{"mcpServers":{"yuque":{"command":"yuque","args":["mcp","--allow-write"]}}}
+```
+
+Architecture reference: [OfficeCLI McpServer.cs](https://github.com/iOfficeAI/OfficeCLI/blob/main/src/officecli/McpServer.cs).
 
 ## Automated previews
 

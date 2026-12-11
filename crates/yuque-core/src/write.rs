@@ -43,8 +43,12 @@ pub(crate) fn load(path: &Path) -> io::Result<String> {
     if !file.metadata()?.is_file() {
         return Err(invalid("Expected a regular input file"));
     }
+    load_reader(file)
+}
+
+fn load_reader(reader: impl Read) -> io::Result<String> {
     let mut bytes = Vec::new();
-    file.take(MAX_BODY_BYTES + 1).read_to_end(&mut bytes)?;
+    reader.take(MAX_BODY_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_BODY_BYTES {
         return Err(invalid("Input file exceeds size limit"));
     }
@@ -99,8 +103,15 @@ pub fn verify_existing(book: u64, doc: u64, title: &str, path: &Path) -> io::Res
 }
 
 pub fn create(book: u64, title: &str, path: &Path) -> io::Result<String> {
-    let body = load(path)?;
-    let payload = payload(book, title, &body)?;
+    create_text(book, title, &load(path)?)
+}
+
+pub fn create_from_reader(book: u64, title: &str, reader: impl Read) -> io::Result<String> {
+    create_text(book, title, &load_reader(reader)?)
+}
+
+fn create_text(book: u64, title: &str, body: &str) -> io::Result<String> {
+    let payload = payload(book, title, body)?;
     let cookie = auth::stored_cookie()?;
     let (status, response) = http::create_doc(&cookie, &payload)?;
     if status == StatusCode::UNAUTHORIZED {
@@ -120,7 +131,7 @@ pub fn create(book: u64, title: &str, path: &Path) -> io::Result<String> {
         http::get(&cookie, http::Route::Markdown { book, doc }).and_then(|(status, body)| {
             read::project(read::Query::Markdown { book, doc }, status, body.as_ref())
         });
-    if !checked.is_ok_and(|result| verify(&result, title, &body)) {
+    if !checked.is_ok_and(|result| verify(&result, title, body)) {
         return Err(io::Error::other(format!(
             "Document {doc} created; readback not verified. Do not retry creation"
         )));

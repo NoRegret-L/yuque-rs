@@ -2,6 +2,7 @@
 use crate::{auth, backup, http, read, write};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{io, path::Path};
 
 fn invalid(message: &str) -> io::Error {
@@ -74,6 +75,29 @@ fn verify_published(result: io::Result<Value>, previous: &Value, body: &str) -> 
     Err(io::Error::other(
         "Publish outcome not verified; inspect document and backup before retrying",
     ))
+}
+
+fn prepared(snapshot: &Value, book: u64, doc: u64) -> io::Result<Value> {
+    let version = plan(snapshot)?;
+    let body = snapshot["edit"]["body_asl"].as_str().ok_or_else(|| invalid("Missing Lake body"))?;
+    validate_body(body)?;
+    Ok(json!({
+        "book_id": book,
+        "doc_id": doc,
+        "title": snapshot["edit"]["title"],
+        "draft_version": version,
+        "body_sha256": format!("{:x}", Sha256::digest(body.as_bytes())),
+        "lake": body
+    }))
+}
+
+pub fn prepare(book: u64, doc: u64) -> io::Result<String> {
+    if book == 0 || doc == 0 {
+        return Err(invalid("Expected positive resource IDs"));
+    }
+    let cookie = auth::stored_cookie()?;
+    let snapshot = backup::capture(&cookie, book, doc)?;
+    Ok(prepared(&snapshot, book, doc)?.to_string())
 }
 
 pub fn update(
@@ -365,6 +389,23 @@ mod tests {
             );
         }
         assert!(validate_body("<!doctype lake><p>new</p>").is_ok());
+    }
+
+    #[test]
+    fn prepare_binds_document_identity_revision_and_native_bytes() {
+        let body = "<!doctype lake><p>text</p>";
+        let mut snapshot = json!({
+            "published": {"title":"Example","content":body},
+            "edit": {"title":"Example","format":"lake","draft_version":3,"body_asl":body,"body_draft_asl":body}
+        });
+        let result = prepared(&snapshot, 2, 7).unwrap();
+        assert_eq!(result["book_id"], 2);
+        assert_eq!(result["doc_id"], 7);
+        assert_eq!(result["draft_version"], 3);
+        assert_eq!(result["lake"], body);
+        assert_eq!(result["body_sha256"], format!("{:x}", Sha256::digest(body.as_bytes())));
+        snapshot["edit"]["body_draft_asl"] = json!("changed");
+        assert!(prepared(&snapshot, 2, 7).is_err());
     }
 
     #[test]

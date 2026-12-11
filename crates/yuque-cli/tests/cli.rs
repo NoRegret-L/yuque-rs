@@ -166,3 +166,22 @@ fn update_rejects_invalid_lake_before_authentication() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn p4_stdin_creation_and_prepare_validate_before_network() {
+    use std::process::Stdio;
+
+    let child = Command::new(env!("CARGO_BIN_EXE_yuque"))
+        .args(["doc", "create", "1", "--title", "Example", "--stdin", "--json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    let out = run(&["doc", "prepare", "1", "0", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+}

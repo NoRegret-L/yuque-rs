@@ -47,12 +47,39 @@ fn main() -> ExitCode {
                 Query::Doc { book, doc }
             });
         }
-        ["doc", "update", book, doc, "--lake", path, "--backup", backup_path, "--json"]
-        | ["doc", "update", book, doc, "--lake", path, "--backup", backup_path, "--apply", "--json"] => {
+        [
+            "doc",
+            "update",
+            book,
+            doc,
+            "--lake",
+            path,
+            "--backup",
+            backup_path,
+            "--json",
+        ]
+        | [
+            "doc",
+            "update",
+            book,
+            doc,
+            "--lake",
+            path,
+            "--backup",
+            backup_path,
+            "--apply",
+            "--json",
+        ] => {
             let (Some(book), Some(doc)) = (positive_id(book), positive_id(doc)) else {
                 return invalid_id();
             };
-            return run_result(update::update(book, doc, Path::new(path), Path::new(backup_path), args.len() == 10));
+            return run_result(update::update(
+                book,
+                doc,
+                Path::new(path),
+                Path::new(backup_path),
+                args.len() == 10,
+            ));
         }
         ["doc", "backup", book, doc, "--out", path, "--json"] => {
             let (Some(book), Some(doc)) = (positive_id(book), positive_id(doc)) else {

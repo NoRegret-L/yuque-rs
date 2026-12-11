@@ -118,18 +118,42 @@ fn csrf(cookie: &str) -> io::Result<HeaderValue> {
 }
 
 pub(crate) fn create_doc(cookie: &str, payload: &Value) -> io::Result<(StatusCode, Option<Value>)> {
-    mutate(cookie, Method::POST, "https://www.yuque.com/api/docs", payload)
+    mutate(
+        cookie,
+        Method::POST,
+        "https://www.yuque.com/api/docs",
+        payload,
+    )
 }
 
-pub(crate) fn save_lake(cookie: &str, doc: u64, payload: &Value) -> io::Result<(StatusCode, Option<Value>)> {
-    mutate(cookie, Method::PUT, &format!("https://www.yuque.com/api/docs/{doc}/content"), payload)
+pub(crate) fn save_lake(
+    cookie: &str,
+    doc: u64,
+    payload: &Value,
+) -> io::Result<(StatusCode, Option<Value>)> {
+    mutate(
+        cookie,
+        Method::PUT,
+        &format!("https://www.yuque.com/api/docs/{doc}/content"),
+        payload,
+    )
 }
 
 pub(crate) fn publish(cookie: &str, doc: u64) -> io::Result<(StatusCode, Option<Value>)> {
-    mutate(cookie, Method::PUT, &format!("https://www.yuque.com/api/docs/{doc}/publish"), &serde_json::json!({"id":doc}))
+    mutate(
+        cookie,
+        Method::PUT,
+        &format!("https://www.yuque.com/api/docs/{doc}/publish"),
+        &serde_json::json!({"id":doc}),
+    )
 }
 
-fn mutate(cookie: &str, method: Method, url: &str, payload: &Value) -> io::Result<(StatusCode, Option<Value>)> {
+fn mutate(
+    cookie: &str,
+    method: Method,
+    url: &str,
+    payload: &Value,
+) -> io::Result<(StatusCode, Option<Value>)> {
     let header = cookie_header(cookie)?;
     let token = csrf(cookie)?;
     let response = client()?

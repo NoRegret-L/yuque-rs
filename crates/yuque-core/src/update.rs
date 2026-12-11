@@ -11,7 +11,9 @@ fn invalid(message: &str) -> io::Error {
 fn plan(snapshot: &Value, body: &str) -> io::Result<u64> {
     let edit = &snapshot["edit"];
     if !body.starts_with("<!doctype lake>") || body.trim() == "<!doctype lake>" {
-        return Err(invalid("Expected native Lake document, not Markdown or HTML"));
+        return Err(invalid(
+            "Expected native Lake document, not Markdown or HTML",
+        ));
     }
     if edit["format"] != "lake" {
         return Err(invalid("Only Lake documents are supported"));
@@ -19,7 +21,9 @@ fn plan(snapshot: &Value, body: &str) -> io::Result<u64> {
     let current = edit["body_asl"].as_str().filter(|s| !s.is_empty());
     let draft = edit["body_draft_asl"].as_str();
     if current.is_none() || draft.is_none() || current != draft {
-        return Err(io::Error::other("Missing or divergent draft; refusing replacement"));
+        return Err(io::Error::other(
+            "Missing or divergent draft; refusing replacement",
+        ));
     }
     if snapshot["published"]["title"] != edit["title"] {
         return Err(io::Error::other("Published and edit titles differ"));
@@ -61,7 +65,9 @@ pub fn update(
     }
     backup::persist(backup_path, &serde_json::to_vec(&snapshot)?)?;
     if backup::capture(&cookie, book, doc)? != snapshot {
-        return Err(io::Error::other("Document changed since backup; refusing update"));
+        return Err(io::Error::other(
+            "Document changed since backup; refusing update",
+        ));
     }
     let payload = json!({
         "id":doc,

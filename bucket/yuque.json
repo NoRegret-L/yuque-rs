@@ -1,11 +1,11 @@
 {
-    "version": "0.1.0-preview.2",
+    "version": "0.1.0-preview.3",
     "description": "Experimental Yuque CLI Windows preview",
     "homepage": "https://github.com/NoRegret-L/yuque-rs",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/NoRegret-L/yuque-rs/releases/download/v0.1.0-preview.2/yuque-x86_64-pc-windows-msvc.zip",
-            "hash": "ea140147d4776ba427aae76366f73f5ca1bf60e2e6bb305d6c01115fdd676252"
+            "url": "https://github.com/NoRegret-L/yuque-rs/releases/download/v0.1.0-preview.3/yuque-x86_64-pc-windows-msvc.zip",
+            "hash": "6f9dc3b3a0b6cd0653ce6b03a2449d411cbb5993a3c0f8892680c483d249ef44"
         }
     },
     "bin": "yuque.exe"

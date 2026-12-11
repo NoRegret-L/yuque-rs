@@ -130,3 +130,39 @@ fn update_and_backup_reject_existing_destination() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn update_rejects_invalid_lake_before_authentication() {
+    use std::io::Write;
+
+    let dir = std::env::temp_dir().join(format!("yuque-cli-lake-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let input = dir.join("input.lake");
+    let backup = dir.join("backup.json");
+    let mut file = std::fs::File::create(&input).unwrap();
+    file.write_all(b"# Markdown").unwrap();
+    drop(file);
+
+    for apply in [false, true] {
+        let mut args = vec![
+            "doc",
+            "update",
+            "1",
+            "2",
+            "--lake",
+            input.to_str().unwrap(),
+            "--backup",
+            backup.to_str().unwrap(),
+        ];
+        if apply {
+            args.push("--apply");
+        }
+        args.push("--json");
+        let out = run(&args);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("Expected native Lake document"));
+        assert!(!backup.exists());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

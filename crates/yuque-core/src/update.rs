@@ -8,13 +8,17 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
-fn plan(snapshot: &Value, body: &str) -> io::Result<u64> {
-    let edit = &snapshot["edit"];
+fn validate_body(body: &str) -> io::Result<()> {
     if !body.starts_with("<!doctype lake>") || body.trim() == "<!doctype lake>" {
         return Err(invalid(
             "Expected native Lake document, not Markdown or HTML",
         ));
     }
+    Ok(())
+}
+
+fn plan(snapshot: &Value) -> io::Result<u64> {
+    let edit = &snapshot["edit"];
     if edit["format"] != "lake" {
         return Err(invalid("Only Lake documents are supported"));
     }
@@ -67,9 +71,10 @@ pub fn update(
         return Err(invalid("Expected positive IDs and a new backup path"));
     }
     let body = write::load(path)?;
+    validate_body(&body)?;
     let cookie = auth::stored_cookie()?;
     let snapshot = backup::capture(&cookie, book, doc)?;
-    let version = plan(&snapshot, &body)?;
+    let version = plan(&snapshot)?;
     if !apply {
         return Ok(json!({"book_id":book,"doc_id":doc,"draft_version":version,"dry_run":true,"changed":snapshot["edit"]["body_asl"].as_str()!=Some(&body)}).to_string());
     }
@@ -135,14 +140,24 @@ mod tests {
     }
 
     #[test]
-    fn plan_rejects_unpublished_changes_and_non_lake_input() {
+    fn validates_lake_input_without_snapshot() {
+        for body in ["", "# Markdown", "<html></html>", "<!doctype lake>  "] {
+            assert_eq!(
+                validate_body(body).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput
+            );
+        }
+        assert!(validate_body("<!doctype lake><p>new</p>").is_ok());
+    }
+
+    #[test]
+    fn plan_rejects_unpublished_changes() {
         let mut s = json!({"published":{"title":"Example","content":"old"},"edit":{"title":"Example","format":"lake","draft_version":0,"body_asl":"old","body_draft_asl":"old"}});
-        assert_eq!(plan(&s, "<!doctype lake><p>new</p>").unwrap(), 0);
-        assert!(plan(&s, "# Markdown").is_err());
+        assert_eq!(plan(&s).unwrap(), 0);
         s["published"]["content"] = json!("other");
-        assert!(plan(&s, "<!doctype lake><p>new</p>").is_err());
+        assert!(plan(&s).is_err());
         s["published"]["content"] = json!("old");
         s["edit"]["body_draft_asl"] = json!("other");
-        assert!(plan(&s, "<!doctype lake><p>new</p>").is_err());
+        assert!(plan(&s).is_err());
     }
 }

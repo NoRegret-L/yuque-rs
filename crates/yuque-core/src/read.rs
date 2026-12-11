@@ -143,6 +143,7 @@ fn project(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> io::Re
                 "scope": scope.as_str(),
                 "returned": result.len(),
                 "total": data.get("totalHits").and_then(Value::as_u64),
+                "error_hits": data.get("errorHits").and_then(Value::as_u64),
                 "data": result
             }))
         }
@@ -193,6 +194,15 @@ fn project(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> io::Re
             validate_doc(data)?;
             if data["id"].as_u64() != Some(doc) {
                 return Err(io::Error::other("Yuque document ID mismatch"));
+            }
+            if matches!(query, Query::Markdown { .. }) {
+                let markdown = data["sourcecode"].as_str().ok_or_else(|| {
+                    io::Error::other("Yuque Markdown response has no sourcecode")
+                })?;
+                let mut result = fields(data, &["id", "title", "slug", "format", "updated_at"]);
+                result["body"] = json!(markdown);
+                result["body_format"] = json!("markdown");
+                return Ok(result);
             }
             if !["body", "content", "body_asl", "content_html"]
                 .iter()
@@ -294,6 +304,7 @@ fn diagnostic(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> Val
         "content_html",
         "markdown",
         "body_markdown",
+        "sourcecode",
         "hits",
         "totalHits",
         "numHits",
@@ -317,6 +328,8 @@ fn diagnostic(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> Val
             result["scope"] = json!(scope.as_str());
             result["page"] = json!(page);
             result["total"] = json!(data.and_then(|v| v["totalHits"].as_u64()));
+            result["num_hits"] = json!(data.and_then(|v| v["numHits"].as_u64()));
+            result["error_hits"] = json!(data.and_then(|v| v["errorHits"].as_u64()));
         }
         Query::Markdown { doc, .. } => {
             result["id_matches"] = json!(data.and_then(|v| v["id"].as_u64()) == Some(doc));
@@ -377,6 +390,34 @@ fn execute_inner(query: Query<'_>, diagnostics: bool) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markdown_requires_sourcecode_and_matching_id() {
+        let query = Query::Markdown { book: 1, doc: 7 };
+        let body = json!({"data":{"id":7,"title":"Example","format":"lake","sourcecode":"# Example","joinToken":"secret"}});
+        let result = project(query, StatusCode::OK, Some(&body)).unwrap();
+        assert_eq!(result["body"], "# Example");
+        assert_eq!(result["body_format"], "markdown");
+        assert!(result.get("joinToken").is_none());
+        let wrong = Query::Markdown { book: 1, doc: 8 };
+        assert!(project(wrong, StatusCode::OK, Some(&body)).is_err());
+        let raw = json!({"data":{"id":7,"title":"Example","content":"<p>raw</p>"}});
+        assert!(project(query, StatusCode::OK, Some(&raw)).is_err());
+    }
+
+    #[test]
+    fn search_diagnostic_exposes_numeric_counters_only() {
+        let query = Query::Search {
+            query: "private-query",
+            page: 1,
+            scope: SearchScope::All,
+        };
+        let body = json!({"data":{"hits":[],"totalHits":0,"numHits":0,"errorHits":2,"message":"private-message"}});
+        let result = diagnostic(query, StatusCode::OK, Some(&body));
+        assert_eq!(result["error_hits"], 2);
+        assert_eq!(result["num_hits"], 0);
+        assert!(!result.to_string().contains("private"));
+    }
 
     #[test]
     fn diagnostic_does_not_emit_response_values_or_unknown_keys() {

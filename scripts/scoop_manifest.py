@@ -8,8 +8,8 @@ import zipfile
 
 
 def manifest(archive, tag, repository):
-    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
-        raise ValueError("Expected a stable vMAJOR.MINOR.PATCH tag")
+    if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-preview\.\d+)?", tag):
+        raise ValueError("Expected vMAJOR.MINOR.PATCH or a numbered preview tag")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
         raise ValueError("Invalid repository")
     with zipfile.ZipFile(archive) as package:
@@ -18,7 +18,7 @@ def manifest(archive, tag, repository):
     with archive.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     base = f"https://github.com/{repository}"
-    return {
+    result = {
         "version": tag[1:],
         "description": "Rust CLI for authorized Yuque access",
         "homepage": base,
@@ -39,6 +39,10 @@ def manifest(archive, tag, repository):
             }
         },
     }
+    if "-preview." in tag:
+        result.pop("checkver")
+        result.pop("autoupdate")
+    return result
 
 
 if __name__ == "__main__":

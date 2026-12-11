@@ -61,6 +61,10 @@ yuque diagnose markdown <book-id> <doc-id> --json
 
 Diagnostics issue the same read-only request as the corresponding command and return HTTP status, known field types and lengths, and projection status. They never return arbitrary response keys, raw values, document text, search terms or credentials. A successful diagnostic command is not proof that the underlying operation succeeded; inspect http_status and projection_ok. Markdown mode now also requests merge_dynamic_data=false and X-Requested-With as supported by the referenced Cookie client. Unfiltered search retains its original wire parameters; a zero result is not silently replaced or merged with another scope.
 
+## Automated previews
+
+Pushes to the maintainer's feat/p2-read-api or preview/* branches run Windows CI and publish the exact tested executable to a GitHub prerelease and the main Scoop bucket automatically. Preview versions use the workspace version and CI run number (numbers may skip). Other PRs do not publish; stable releases retain their explicit tag workflow. A failed check prevents publishing, and a newer or stable bucket version cannot be downgraded by a preview. Publication uses a separate lightweight job and no second Rust build.
+
 ## Development
 
 Use the committed Cargo.lock and run cargo fmt, Clippy and workspace tests. Current CI and binary distribution target Windows x64 only. macOS and Linux builds and native credential-store validation are paused; portable source code is retained. In PowerShell, invoke a downloaded executable as `.\yuque.exe` unless it is on PATH. No stable release or document writes yet.

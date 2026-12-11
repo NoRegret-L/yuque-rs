@@ -10,7 +10,6 @@ use std::{collections::BTreeSet, io};
 pub enum SearchScope {
     Related,
     Public,
-    All,
 }
 
 impl SearchScope {
@@ -18,7 +17,6 @@ impl SearchScope {
         match self {
             Self::Related => "related",
             Self::Public => "public",
-            Self::All => "all",
         }
     }
 
@@ -31,13 +29,10 @@ impl SearchScope {
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Use --scope for visibility; url: requires --scope all or public",
+                "Use --scope for visibility; url: requires --scope public",
             ));
         }
-        Ok(match self {
-            Self::All => query.to_owned(),
-            _ => format!("{query} is:{}", self.as_str()),
-        })
+        Ok(format!("{query} is:{}", self.as_str()))
     }
 }
 
@@ -279,75 +274,7 @@ fn coverage(list: &Value, toc: &Value) -> io::Result<Value> {
     }))
 }
 
-// Report only known schema keys and shapes; never arbitrary keys or values.
-fn shape(value: Option<&Value>) -> Value {
-    match value {
-        None => json!({"type":"missing"}),
-        Some(Value::String(s)) => json!({"type":"string","bytes":s.len()}),
-        Some(Value::Array(a)) => json!({"type":"array","length":a.len()}),
-        Some(Value::Object(o)) => json!({"type":"object","length":o.len()}),
-        Some(Value::Number(_)) => json!({"type":"number"}),
-        Some(Value::Bool(_)) => json!({"type":"boolean"}),
-        Some(Value::Null) => json!({"type":"null"}),
-    }
-}
-
-fn diagnostic(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> Value {
-    let data = body.and_then(|value| value.get("data"));
-    let keys = [
-        "id",
-        "title",
-        "format",
-        "body",
-        "content",
-        "body_asl",
-        "content_html",
-        "markdown",
-        "body_markdown",
-        "sourcecode",
-        "hits",
-        "totalHits",
-        "numHits",
-        "errorHits",
-        "message",
-        "info",
-    ];
-    let fields: serde_json::Map<String, Value> = keys
-        .iter()
-        .map(|key| ((*key).to_owned(), shape(data.and_then(|v| v.get(key)))))
-        .collect();
-    let mut result = json!({
-        "http_status": status.as_u16(),
-        "json": shape(body),
-        "data": shape(data),
-        "fields": fields,
-        "projection_ok": project(query, status, body).is_ok()
-    });
-    match query {
-        Query::Search { scope, page, .. } => {
-            result["scope"] = json!(scope.as_str());
-            result["page"] = json!(page);
-            result["total"] = json!(data.and_then(|v| v["totalHits"].as_u64()));
-            result["num_hits"] = json!(data.and_then(|v| v["numHits"].as_u64()));
-            result["error_hits"] = json!(data.and_then(|v| v["errorHits"].as_u64()));
-        }
-        Query::Markdown { doc, .. } => {
-            result["id_matches"] = json!(data.and_then(|v| v["id"].as_u64()) == Some(doc));
-        }
-        _ => {}
-    }
-    result
-}
-
 pub fn execute(query: Query<'_>) -> io::Result<String> {
-    execute_inner(query, false)
-}
-
-pub fn diagnose(query: Query<'_>) -> io::Result<String> {
-    execute_inner(query, true)
-}
-
-fn execute_inner(query: Query<'_>, diagnostics: bool) -> io::Result<String> {
     let prepared = match query {
         Query::Search { query, scope, .. } => Some(scope.prepare(query)?),
         _ => None,
@@ -375,9 +302,6 @@ fn execute_inner(query: Query<'_>, diagnostics: bool) -> io::Result<String> {
         Query::Markdown { book, doc } => Route::Markdown { book, doc },
     };
     let (status, body) = http::get(&cookie, route)?;
-    if diagnostics {
-        return Ok(diagnostic(query, status, body.as_ref()).to_string());
-    }
     let mut result = project(query, status, body.as_ref())?;
     if let Query::DocsCheck(book) = query {
         let (status, body) = http::get(&cookie, Route::Toc(book))?;
@@ -406,41 +330,6 @@ mod tests {
     }
 
     #[test]
-    fn search_diagnostic_exposes_numeric_counters_only() {
-        let query = Query::Search {
-            query: "private-query",
-            page: 1,
-            scope: SearchScope::All,
-        };
-        let body = json!({"data":{"hits":[],"totalHits":0,"numHits":0,"errorHits":2,"message":"private-message"}});
-        let result = diagnostic(query, StatusCode::OK, Some(&body));
-        assert_eq!(result["error_hits"], 2);
-        assert_eq!(result["num_hits"], 0);
-        assert!(!result.to_string().contains("private"));
-    }
-
-    #[test]
-    fn diagnostic_does_not_emit_response_values_or_unknown_keys() {
-        let body = json!({"data":{"id":7,"title":"private-title","content":"private-body","private-key":"cookie-value"}});
-        let result = diagnostic(
-            Query::Markdown { book: 1, doc: 7 },
-            StatusCode::OK,
-            Some(&body),
-        );
-        let output = result.to_string();
-        for secret in [
-            "private-title",
-            "private-body",
-            "private-key",
-            "cookie-value",
-        ] {
-            assert!(!output.contains(secret));
-        }
-        assert_eq!(result["fields"]["content"]["bytes"], 12);
-        assert_eq!(result["id_matches"], true);
-    }
-
-    #[test]
     fn search_scope_and_conflicts() {
         assert_eq!(
             SearchScope::Related.prepare("test").unwrap(),
@@ -450,7 +339,6 @@ mod tests {
             SearchScope::Public.prepare("test").unwrap(),
             "test is:public"
         );
-        assert_eq!(SearchScope::All.prepare("test").unwrap(), "test");
         assert!(SearchScope::Related.prepare("test is:PUBLIC").is_err());
         assert!(SearchScope::Related.prepare("test url:book").is_err());
     }

@@ -40,6 +40,8 @@ fn rejects_invalid_resource_ids_before_network_access() {
         &["doc", "list", "-1", "--json"][..],
         &["search", "", "--json"][..],
         &["search", "test", "--scope", "invalid", "--json"][..],
+        &["search", "test", "--scope", "all", "--json"][..],
+        &["diagnose", "search", "test", "--json"][..],
         &["search", "test is:public", "--json"][..],
         &["search", "test", "--page", "0", "--json"][..],
         &["doc", "get", "1", "https://example.org", "--json"][..],

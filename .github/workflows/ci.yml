@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main, 'feat/p2-read-api', 'preview/**']
+    branches: [main, 'preview/**']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -14,7 +14,7 @@ env:
   CARGO_TERM_COLOR: always
 jobs:
   test:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (github.head_ref != 'feat/p2-read-api' && !startsWith(github.head_ref, 'preview/'))
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'preview/')
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -50,7 +50,7 @@ jobs:
           retention-days: 7
   publish-preview:
     needs: test
-    if: github.event_name == 'push' && github.repository == 'NoRegret-L/yuque-rs' && (github.ref == 'refs/heads/feat/p2-read-api' || startsWith(github.ref, 'refs/heads/preview/'))
+    if: github.event_name == 'push' && github.repository == 'NoRegret-L/yuque-rs' && startsWith(github.ref, 'refs/heads/preview/')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

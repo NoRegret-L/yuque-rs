@@ -12,7 +12,7 @@ scoop install yuque-rs/yuque
 scoop update yuque
 ```
 
-Windows x64 only for now. The release workflow builds once, packages a ZIP containing yuque.exe, computes SHA256, publishes the manifest and updates the bucket. No installation scripts or credential migration are needed. The first preview was installed successfully via Scoop; preview.2 upgrade succeeded; stable release automation still needs validation.
+Windows x64 only for now. The release workflow builds once, packages a ZIP containing yuque.exe, computes SHA256, publishes the manifest and updates the bucket. No installation scripts or credential migration are needed. Windows preview installation and upgrades have been validated; stable release automation still needs validation.
 
 ## P1 preview
 
@@ -51,12 +51,37 @@ These commands return only selected identity/book metadata as JSON on stdout. Er
 
 Web API references: [yuque-cookie-plugin](https://github.com/c-sunc6/yuque-cookie-plugin), [yuque-cli](https://pypi.org/project/yuque-cli/0.1.0/). Additional Web API route reference: [yuque-ai-mcp](https://github.com/yehuoshun/yuque-ai-mcp/tree/main/server/src/web-doc). MCP will wrap CLI commands, not duplicate the HTTP layer.
 
+## P3.1 experimental creation
+
+```sh
+yuque doc create <book-id> --title "Example" --file example.md --json
+```
+
+Explicitly creates a new Markdown document with public=0 and requests catalog append. The book's own visibility policy still applies. Supply UTF-8 Markdown from a regular local file (32 MiB input budget). The stored Cookie must contain exactly one yuque_ctoken. The CLI sends one POST, then reads native Markdown to check title and parsed Markdown event equivalence (CommonMark plus tables, strikethrough, task lists and math; no general guarantee for proprietary cards). If the outcome is uncertain or readback fails, inspect the book before retrying; creation is not idempotent. No automatic rollback, overwrite, or delete. Real-account creation and catalog attachment succeeded; semantic readback verification and negative verification succeeded. Use `yuque doc verify <book-id> <doc-id> --title Example --file example.md --json` to verify an existing document without writing. Reference: [createMarkdownDoc](https://github.com/c-sunc6/yuque-cookie-plugin/blob/main/src/client-cookie.ts).
+
+## P3.2 experimental backup
+
+```sh
+yuque doc backup <book-id> <doc-id> --out snapshot.json --json
+```
+
+Read-only backup captures published content and edit-mode draft fields with draft_version. Known fields only; no raw response or session headers. The output file must not exist. The CLI creates it exclusively, syncs and compares the bytes read back through the same file handle. Use a private local directory: Windows inherits directory ACLs, Unix requests mode 0600. The snapshot contains private document content; it is not encrypted. On local write failure a partial file may remain; never treat it as verified. Published and edit reads are sequential, not an atomic server snapshot. Attachments, arbitrary serializer metadata, restoration and concurrent editing safety are not guaranteed. Real-account backup and no-overwrite validation succeeded.
+
+## P3.3 experimental Lake replacement
+
+```sh
+yuque doc update <book-id> <doc-id> --lake replacement.lake --backup new-snapshot.json --json
+yuque doc update <book-id> <doc-id> --lake replacement.lake --backup new-snapshot.json --apply --json
+```
+
+Default is read-only preflight. Explicit --apply requires a new backup, checks the snapshot again, saves a native Lake draft with draft_version, verifies draft bytes and publishes, then checks published bytes. Rejects divergent drafts, non-Lake documents and unchanged content. No Markdown replacement, automatic rollback or retry. The Lake prefix is only a format guard, not full schema validation. Real-account Lake save, publish, backup and Markdown readback succeeded on Windows x64. Server enforcement of revision conflicts and publication races remain unverified. The CLI also compares published and edit content before saving and checks the snapshot again before publishing. Automatic HTTP retries are disabled. Use only disposable documents without concurrent editors. Errors after saving may leave an unpublished draft; inspect before retrying. Reference: [applyLakeDoc](https://github.com/c-sunc6/yuque-cookie-plugin/blob/main/src/client-cookie.ts).
+
 ## Automated previews
 
-Pushes to the maintainer's feat/p2-read-api or preview/* branches run Windows CI and publish the exact tested executable to a GitHub prerelease and the main Scoop bucket automatically. Preview versions use the workspace version and CI run number (numbers may skip). Other PRs do not publish; stable releases retain their explicit tag workflow. A failed check prevents publishing, and a newer or stable bucket version cannot be downgraded by a preview. Publication uses a separate lightweight job and no second Rust build.
+Pushes to the maintainer's preview/* branches run Windows CI and publish the exact tested executable to a GitHub prerelease and the main Scoop bucket automatically. Preview versions use the workspace version and CI run number (numbers may skip). Other PRs do not publish; stable releases retain their explicit tag workflow. A failed check prevents publishing, and a newer or stable bucket version cannot be downgraded by a preview. Publication uses a separate lightweight job and no second Rust build.
 
 ## Development
 
-Use the committed Cargo.lock and run cargo fmt, Clippy and workspace tests. Current CI and binary distribution target Windows x64 only. macOS and Linux builds and native credential-store validation are paused; portable source code is retained. In PowerShell, invoke a downloaded executable as `.\yuque.exe` unless it is on PATH. No stable release or document writes yet.
+Use the committed Cargo.lock and run cargo fmt --all, Clippy and workspace tests. Before pushing, run cargo fmt --all -- --check. Current CI and binary distribution target Windows x64 only. macOS and Linux builds and native credential-store validation are paused; portable source code is retained. In PowerShell, invoke a downloaded executable as `.\yuque.exe` unless it is on PATH. No stable release yet; document updates are experimental.
 
 License selection pending maintainer decision.

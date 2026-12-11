@@ -1,8 +1,9 @@
-use std::{env, io, process::ExitCode};
+use std::{env, io, path::Path, process::ExitCode};
 use yuque_core::auth::{self, Action, Session};
 use yuque_core::read::{self, Query, SearchScope};
+use yuque_core::{backup, update, write};
 
-const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Check OS credential store\n  auth login         Enter Cookie securely\n  auth status        Verify session online\n  auth logout        Remove local credential\n  auth status --json Print session state as JSON\n  user me --json     Read current user\n  book list --json   List personal books\n  book get <id> --json    Read personal book metadata\n  book toc <id> --json    Read catalog nodes\n  doc list <book> [--check] --json  List returned document summaries\n  doc get <book> <id> [--markdown] --json Read document content\n  search <query> [--scope related|public] [--page <n>] --json Search documents\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
+const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Check OS credential store\n  auth login         Enter Cookie securely\n  auth status        Verify session online\n  auth logout        Remove local credential\n  auth status --json Print session state as JSON\n  user me --json     Read current user\n  book list --json   List personal books\n  book get <id> --json    Read personal book metadata\n  book toc <id> --json    Read catalog nodes\n  doc list <book> [--check] --json  List returned document summaries\n  doc get <book> <id> [--markdown] --json Read document content\n  doc update <book> <id> --lake <path> --backup <path> [--apply] --json Replace Lake content\n  doc backup <book> <id> --out <path> --json Save document snapshot\n  doc verify <book> <id> --title <title> --file <path> --json Verify existing Markdown\n  doc create <book> --title <title> --file <path> --json Create Markdown document\n  search <query> [--scope related|public] [--page <n>] --json Search documents\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -45,6 +46,77 @@ fn main() -> ExitCode {
             } else {
                 Query::Doc { book, doc }
             });
+        }
+        [
+            "doc",
+            "update",
+            book,
+            doc,
+            "--lake",
+            path,
+            "--backup",
+            backup_path,
+            "--json",
+        ]
+        | [
+            "doc",
+            "update",
+            book,
+            doc,
+            "--lake",
+            path,
+            "--backup",
+            backup_path,
+            "--apply",
+            "--json",
+        ] => {
+            let (Some(book), Some(doc)) = (positive_id(book), positive_id(doc)) else {
+                return invalid_id();
+            };
+            return run_result(update::update(
+                book,
+                doc,
+                Path::new(path),
+                Path::new(backup_path),
+                args.len() == 10,
+            ));
+        }
+        ["doc", "backup", book, doc, "--out", path, "--json"] => {
+            let (Some(book), Some(doc)) = (positive_id(book), positive_id(doc)) else {
+                return invalid_id();
+            };
+            return run_result(backup::create(book, doc, Path::new(path)));
+        }
+        [
+            "doc",
+            "verify",
+            book,
+            doc,
+            "--title",
+            title,
+            "--file",
+            path,
+            "--json",
+        ] => {
+            let (Some(book), Some(doc)) = (positive_id(book), positive_id(doc)) else {
+                return invalid_id();
+            };
+            return run_result(write::verify_existing(book, doc, title, Path::new(path)));
+        }
+        [
+            "doc",
+            "create",
+            book,
+            "--title",
+            title,
+            "--file",
+            path,
+            "--json",
+        ] => {
+            let Some(book) = positive_id(book) else {
+                return invalid_id();
+            };
+            return run_result(write::create(book, title, Path::new(path)));
         }
         ["search", query, options @ ..] => return search(query, options),
         ["auth", "login"]
@@ -139,7 +211,11 @@ fn invalid_id() -> ExitCode {
 }
 
 fn run_query(query: Query<'_>) -> ExitCode {
-    match read::execute(query) {
+    run_result(read::execute(query))
+}
+
+fn run_result(result: io::Result<String>) -> ExitCode {
+    match result {
         Ok(json) => {
             println!("{json}");
             ExitCode::SUCCESS

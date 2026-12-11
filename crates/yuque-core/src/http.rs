@@ -1,5 +1,5 @@
 use reqwest::{
-    StatusCode,
+    Method, StatusCode,
     blocking::Client,
     header::{ACCEPT, CACHE_CONTROL, COOKIE, HeaderValue},
     redirect::Policy,
@@ -22,6 +22,7 @@ pub(crate) enum Route<'a> {
     Docs(u64),
     Doc { book: u64, doc: u64 },
     Markdown { book: u64, doc: u64 },
+    Edit { book: u64, doc: u64 },
 }
 
 impl Route<'_> {
@@ -47,6 +48,9 @@ impl Route<'_> {
                     "https://www.yuque.com/api/docs/{doc}?book_id={book}&mode=markdown&merge_dynamic_data=false"
                 )
             }
+            Self::Edit { book, doc } => {
+                format!("https://www.yuque.com/api/docs/{doc}?book_id={book}&mode=edit")
+            }
             Self::Doc { book, doc } => {
                 format!("https://www.yuque.com/api/docs/{doc}?book_id={book}")
             }
@@ -66,12 +70,7 @@ pub(crate) fn cookie_header(cookie: &str) -> io::Result<HeaderValue> {
 
 pub(crate) fn get(cookie: &str, route: Route<'_>) -> io::Result<(StatusCode, Option<Value>)> {
     let header = cookie_header(cookie)?;
-    let client = Client::builder()
-        .redirect(Policy::none())
-        .no_proxy()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|_| io::Error::other("HTTP client unavailable"))?;
+    let client = client()?;
     let mut request = client
         .get(route.url())
         .header(COOKIE, header)
@@ -80,9 +79,102 @@ pub(crate) fn get(cookie: &str, route: Route<'_>) -> io::Result<(StatusCode, Opt
     if matches!(route, Route::Markdown { .. }) {
         request = request.header("X-Requested-With", "XMLHttpRequest");
     }
+    if matches!(route, Route::Edit { .. }) {
+        request = request
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header("X-CSRF-Token", csrf(cookie)?)
+            .header("Referer", "https://www.yuque.com/dashboard")
+            .header("User-Agent", "Mozilla/5.0");
+    }
     let response = request
         .send()
         .map_err(|_| io::Error::other("Yuque request failed"))?;
+    decode(response)
+}
+
+fn client() -> io::Result<Client> {
+    Client::builder()
+        .redirect(Policy::none())
+        .retry(reqwest::retry::never())
+        .https_only(true)
+        .no_proxy()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|_| io::Error::other("HTTP client unavailable"))
+}
+
+fn csrf(cookie: &str) -> io::Result<HeaderValue> {
+    let mut tokens = cookie.split(';').filter_map(|part| {
+        let (name, value) = part.trim().split_once('=')?;
+        (name == "yuque_ctoken").then_some(value)
+    });
+    let token = tokens.next().filter(|value| !value.is_empty());
+    let invalid = || io::Error::other("Missing or ambiguous yuque_ctoken; renew Cookie");
+    let token = token.ok_or_else(invalid)?;
+    if tokens.next().is_some() {
+        return Err(invalid());
+    }
+    let mut header = HeaderValue::from_str(token).map_err(|_| invalid())?;
+    header.set_sensitive(true);
+    Ok(header)
+}
+
+pub(crate) fn create_doc(cookie: &str, payload: &Value) -> io::Result<(StatusCode, Option<Value>)> {
+    mutate(
+        cookie,
+        Method::POST,
+        "https://www.yuque.com/api/docs",
+        payload,
+    )
+}
+
+pub(crate) fn save_lake(
+    cookie: &str,
+    doc: u64,
+    payload: &Value,
+) -> io::Result<(StatusCode, Option<Value>)> {
+    mutate(
+        cookie,
+        Method::PUT,
+        &format!("https://www.yuque.com/api/docs/{doc}/content"),
+        payload,
+    )
+}
+
+pub(crate) fn publish(cookie: &str, doc: u64) -> io::Result<(StatusCode, Option<Value>)> {
+    mutate(
+        cookie,
+        Method::PUT,
+        &format!("https://www.yuque.com/api/docs/{doc}/publish"),
+        &serde_json::json!({"id":doc}),
+    )
+}
+
+fn mutate(
+    cookie: &str,
+    method: Method,
+    url: &str,
+    payload: &Value,
+) -> io::Result<(StatusCode, Option<Value>)> {
+    let header = cookie_header(cookie)?;
+    let token = csrf(cookie)?;
+    let response = client()?
+        .request(method, url)
+        .header(COOKIE, header)
+        .header(ACCEPT, "application/json")
+        .header("X-CSRF-Token", token)
+        .header("X-Requested-With", "XMLHttpRequest")
+        .header("Origin", "https://www.yuque.com")
+        .header("Referer", "https://www.yuque.com/dashboard")
+        .header("User-Agent", "Mozilla/5.0")
+        .json(payload)
+        .send()
+        .map_err(|_| io::Error::other("Write outcome unknown; inspect document before retrying"))?;
+    decode(response)
+        .map_err(|_| io::Error::other("Write outcome unknown; inspect document before retrying"))
+}
+
+fn decode(response: reqwest::blocking::Response) -> io::Result<(StatusCode, Option<Value>)> {
     let status = response.status();
     let body = if status.is_success() {
         bounded_json(response, MAX_RESPONSE_BYTES)?
@@ -107,6 +199,16 @@ fn bounded_json(reader: impl Read, limit: u64) -> io::Result<Option<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn csrf_requires_single_nonempty_cookie() {
+        let token = csrf("session=example; yuque_ctoken=abc=").unwrap();
+        assert!(token.is_sensitive());
+        assert_eq!(token.to_str().unwrap(), "abc=");
+        for invalid in ["a=b", "yuque_ctoken=", "yuque_ctoken=a; yuque_ctoken=b"] {
+            assert!(csrf(invalid).is_err());
+        }
+    }
 
     #[test]
     fn response_budget_rejects_truncation() {

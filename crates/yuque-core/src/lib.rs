@@ -5,3 +5,4 @@ mod http;
 pub mod read;
 pub mod update;
 pub mod write;
+pub mod lake;

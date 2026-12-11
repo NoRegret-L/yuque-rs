@@ -196,9 +196,9 @@ fn project(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> io::Re
                 return Err(io::Error::other("Yuque document ID mismatch"));
             }
             if matches!(query, Query::Markdown { .. }) {
-                let markdown = data["sourcecode"].as_str().ok_or_else(|| {
-                    io::Error::other("Yuque Markdown response has no sourcecode")
-                })?;
+                let markdown = data["sourcecode"]
+                    .as_str()
+                    .ok_or_else(|| io::Error::other("Yuque Markdown response has no sourcecode"))?;
                 let mut result = fields(data, &["id", "title", "slug", "format", "updated_at"]);
                 result["body"] = json!(markdown);
                 result["body_format"] = json!("markdown");

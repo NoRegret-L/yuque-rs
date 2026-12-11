@@ -1,11 +1,11 @@
 {
-    "version": "0.1.0-preview.30",
+    "version": "0.1.0-preview.34",
     "description": "Rust CLI for authorized Yuque access",
     "homepage": "https://github.com/NoRegret-L/yuque-rs",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/NoRegret-L/yuque-rs/releases/download/v0.1.0-preview.30/yuque-x86_64-pc-windows-msvc.zip",
-            "hash": "d9ba2ba7d1ac2afdd00fca87e5e28d4f7205c56a39eff9c4663c71a2ce39bcfc"
+            "url": "https://github.com/NoRegret-L/yuque-rs/releases/download/v0.1.0-preview.34/yuque-x86_64-pc-windows-msvc.zip",
+            "hash": "598700cc251ffd22273249f33648921076905572df9afd0f4efd5ca65737a4b3"
         }
     },
     "bin": "yuque.exe"

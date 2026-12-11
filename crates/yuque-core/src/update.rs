@@ -60,6 +60,19 @@ fn check_status(status: StatusCode, phase: &str) -> io::Result<()> {
     )))
 }
 
+fn verify_published(result: io::Result<Value>, previous: &Value, body: &str) -> io::Result<()> {
+    if result.is_ok_and(|result| {
+        result["title"] == previous["title"]
+            && result["format"] == "lake"
+            && matches_published(&result, body)
+    }) {
+        return Ok(());
+    }
+    Err(io::Error::other(
+        "Publish outcome not verified; inspect document and backup before retrying",
+    ))
+}
+
 pub fn update(
     book: u64,
     doc: u64,
@@ -114,16 +127,11 @@ pub fn update(
     }
     let (status, _) = http::publish(&cookie, doc)?;
     check_status(status, "Publish")?;
-    let (status, response) = http::get(&cookie, http::Route::Doc { book, doc })?;
-    let result = read::project(read::Query::Doc { book, doc }, status, response.as_ref())?;
-    if result["title"] != snapshot["published"]["title"]
-        || result["format"] != "lake"
-        || !matches_published(&result, &body)
-    {
-        return Err(io::Error::other(
-            "Publish outcome not verified; inspect document and backup before retrying",
-        ));
-    }
+    let result =
+        http::get(&cookie, http::Route::Doc { book, doc }).and_then(|(status, response)| {
+            read::project(read::Query::Doc { book, doc }, status, response.as_ref())
+        });
+    verify_published(result, &snapshot["published"], &body)?;
     Ok(json!({"book_id":book,"doc_id":doc,"verified":true}).to_string())
 }
 
@@ -137,6 +145,33 @@ mod tests {
         assert!(!matches_published(&published, "old"));
         assert!(matches_published(&published, "changed"));
         assert!(check_status(StatusCode::CONFLICT, "Draft save").is_err());
+    }
+
+    #[test]
+    fn publish_readback_failure_is_always_an_uncertain_outcome() {
+        let previous = json!({"title":"Example","format":"lake","content":"old"});
+        let expected = json!({"title":"Example","format":"lake","content":"new"});
+        assert!(verify_published(Ok(expected.clone()), &previous, "new").is_ok());
+
+        let mut wrong_title = expected.clone();
+        wrong_title["title"] = json!("Other");
+        let mut wrong_format = expected;
+        wrong_format["format"] = json!("markdown");
+        for result in [
+            Err(io::Error::new(io::ErrorKind::TimedOut, "timeout")),
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "expired")),
+            Err(io::Error::other("invalid response")),
+            Ok(previous.clone()),
+            Ok(wrong_title),
+            Ok(wrong_format),
+        ] {
+            let error = verify_published(result, &previous, "new").unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::Other);
+            assert_eq!(
+                error.to_string(),
+                "Publish outcome not verified; inspect document and backup before retrying"
+            );
+        }
     }
 
     #[test]

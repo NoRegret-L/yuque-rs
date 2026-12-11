@@ -59,7 +59,11 @@ pub enum Query<'a> {
     },
 }
 
-pub(crate) fn project(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> io::Result<Value> {
+pub(crate) fn project(
+    query: Query<'_>,
+    status: StatusCode,
+    body: Option<&Value>,
+) -> io::Result<Value> {
     if status == StatusCode::UNAUTHORIZED {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,

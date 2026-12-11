@@ -17,7 +17,9 @@ fn invalid(message: &str) -> io::Error {
 
 fn payload(book: u64, title: &str, body: &str) -> io::Result<Value> {
     if book == 0 || title.trim().is_empty() || body.trim().is_empty() {
-        return Err(invalid("Expected a book ID, nonempty title and Markdown body"));
+        return Err(invalid(
+            "Expected a book ID, nonempty title and Markdown body",
+        ));
     }
     Ok(json!({
         "book_id": book,
@@ -60,9 +62,9 @@ fn created_id(body: Option<&Value>, book: u64) -> io::Result<u64> {
 
 fn verify(result: &Value, title: &str, body: &str) -> bool {
     result["title"].as_str() == Some(title)
-        && result["body"].as_str().is_some_and(|actual| {
-            actual.replace("\r\n", "\n") == body.replace("\r\n", "\n")
-        })
+        && result["body"]
+            .as_str()
+            .is_some_and(|actual| actual.replace("\r\n", "\n") == body.replace("\r\n", "\n"))
 }
 
 pub fn create(book: u64, title: &str, path: &Path) -> io::Result<String> {
@@ -83,8 +85,8 @@ pub fn create(book: u64, title: &str, path: &Path) -> io::Result<String> {
         )));
     }
     let doc = created_id(response.as_ref(), book)?;
-    let checked = http::get(&cookie, http::Route::Markdown { book, doc })
-        .and_then(|(status, body)| {
+    let checked =
+        http::get(&cookie, http::Route::Markdown { book, doc }).and_then(|(status, body)| {
             read::project(read::Query::Markdown { book, doc }, status, body.as_ref())
         });
     if !checked.is_ok_and(|result| verify(&result, title, &body)) {
@@ -113,7 +115,10 @@ mod tests {
 
     #[test]
     fn creation_response_checks_identity_and_readback() {
-        assert_eq!(created_id(Some(&json!({"data":{"id":8,"book_id":7}})), 7).unwrap(), 8);
+        assert_eq!(
+            created_id(Some(&json!({"data":{"id":8,"book_id":7}})), 7).unwrap(),
+            8
+        );
         assert!(created_id(Some(&json!({"data":{"id":8,"book_id":9}})), 7).is_err());
         assert!(created_id(Some(&json!({"data":{"id":0}})), 7).is_err());
         let result = json!({"title":"Example","body":"a\nb"});

@@ -47,7 +47,16 @@ fn main() -> ExitCode {
                 Query::Doc { book, doc }
             });
         }
-        ["doc", "create", book, "--title", title, "--file", path, "--json"] => {
+        [
+            "doc",
+            "create",
+            book,
+            "--title",
+            title,
+            "--file",
+            path,
+            "--json",
+        ] => {
             let Some(book) = positive_id(book) else {
                 return invalid_id();
             };

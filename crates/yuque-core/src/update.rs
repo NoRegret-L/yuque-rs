@@ -26,7 +26,9 @@ fn plan(snapshot: &Value, body: &str) -> io::Result<u64> {
         ));
     }
     if !matches_published(&snapshot["published"], current.unwrap_or_default()) {
-        return Err(io::Error::other("Published content differs from edit content"));
+        return Err(io::Error::other(
+            "Published content differs from edit content",
+        ));
     }
     if snapshot["published"]["title"] != edit["title"] {
         return Err(io::Error::other("Published and edit titles differ"));
@@ -101,7 +103,9 @@ pub fn update(
     let latest = backup::capture(&cookie, book, doc)
         .map_err(|_| io::Error::other("Prepublish check failed; not publishing"))?;
     if latest["published"] != snapshot["published"] || latest["edit"] != saved {
-        return Err(io::Error::other("Document changed before publish; not publishing"));
+        return Err(io::Error::other(
+            "Document changed before publish; not publishing",
+        ));
     }
     let (status, _) = http::publish(&cookie, doc)?;
     check_status(status, "Publish")?;

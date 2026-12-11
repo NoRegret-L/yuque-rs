@@ -43,7 +43,9 @@ impl Route<'_> {
             Self::Toc(book) => format!("https://www.yuque.com/api/catalog_nodes?book_id={book}"),
             Self::Docs(book) => format!("https://www.yuque.com/api/docs?book_id={book}"),
             Self::Markdown { book, doc } => {
-                format!("https://www.yuque.com/api/docs/{doc}?book_id={book}&mode=markdown&merge_dynamic_data=false")
+                format!(
+                    "https://www.yuque.com/api/docs/{doc}?book_id={book}&mode=markdown&merge_dynamic_data=false"
+                )
             }
             Self::Doc { book, doc } => {
                 format!("https://www.yuque.com/api/docs/{doc}?book_id={book}")

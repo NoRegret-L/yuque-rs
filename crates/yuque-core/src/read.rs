@@ -198,7 +198,9 @@ fn project(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> io::Re
                 .iter()
                 .any(|key| data.get(key).is_some_and(Value::is_string))
             {
-                return Err(io::Error::other("Yuque document has no recognized text field"));
+                return Err(io::Error::other(
+                    "Yuque document has no recognized text field",
+                ));
             }
             Ok(fields(
                 data,
@@ -385,7 +387,12 @@ mod tests {
             Some(&body),
         );
         let output = result.to_string();
-        for secret in ["private-title", "private-body", "private-key", "cookie-value"] {
+        for secret in [
+            "private-title",
+            "private-body",
+            "private-key",
+            "cookie-value",
+        ] {
             assert!(!output.contains(secret));
         }
         assert_eq!(result["fields"]["content"]["bytes"], 12);

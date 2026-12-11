@@ -14,9 +14,13 @@ fn invalid(message: &str) -> io::Error {
 
 fn edit_fields(book: u64, doc: u64, body: Option<&Value>) -> io::Result<Value> {
     let invalid = || io::Error::other("Incomplete or mismatched edit snapshot");
-    let data = body.and_then(|value| value.get("data")).ok_or_else(invalid)?;
+    let data = body
+        .and_then(|value| value.get("data"))
+        .ok_or_else(invalid)?;
     if data["id"].as_u64() != Some(doc)
-        || data.get("book_id").is_some_and(|id| id.as_u64() != Some(book))
+        || data
+            .get("book_id")
+            .is_some_and(|id| id.as_u64() != Some(book))
         || data["draft_version"].as_u64().is_none()
         || !data["format"].is_string()
         || !["body_asl", "body_draft_asl", "body", "body_draft"]
@@ -53,9 +57,15 @@ fn snapshot(book: u64, doc: u64, published: Value, edit: Value) -> io::Result<Va
         || published["format"] != edit["format"]
         || !["body", "content", "body_asl", "content_html"]
             .iter()
-            .any(|key| published[*key].as_str().is_some_and(|text| !text.is_empty()))
+            .any(|key| {
+                published[*key]
+                    .as_str()
+                    .is_some_and(|text| !text.is_empty())
+            })
     {
-        return Err(io::Error::other("Incomplete or mismatched published snapshot"));
+        return Err(io::Error::other(
+            "Incomplete or mismatched published snapshot",
+        ));
     }
     Ok(json!({
         "schema_version": 1,
@@ -104,7 +114,10 @@ pub fn create(book: u64, doc: u64, path: &Path) -> io::Result<String> {
         ));
     }
     if !status.is_success() {
-        return Err(io::Error::other(format!("Edit snapshot HTTP {}", status.as_u16())));
+        return Err(io::Error::other(format!(
+            "Edit snapshot HTTP {}",
+            status.as_u16()
+        )));
     }
     let edit = edit_fields(book, doc, body.as_ref())?;
     let data = snapshot(book, doc, published, edit)?;

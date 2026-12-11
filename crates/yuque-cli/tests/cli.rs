@@ -51,3 +51,17 @@ fn rejects_invalid_resource_ids_before_network_access() {
         assert!(out.stdout.is_empty());
     }
 }
+
+#[test]
+fn create_rejects_invalid_inputs_before_network() {
+    let out = run(&[
+        "doc", "create", "0", "--title", "Example", "--file", "missing.md", "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    let out = run(&[
+        "doc", "create", "1", "--title", "Example", "--file", "missing.md", "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+}

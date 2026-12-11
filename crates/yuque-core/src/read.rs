@@ -59,7 +59,7 @@ pub enum Query<'a> {
     },
 }
 
-fn project(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> io::Result<Value> {
+pub(crate) fn project(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> io::Result<Value> {
     if status == StatusCode::UNAUTHORIZED {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -279,16 +279,7 @@ pub fn execute(query: Query<'_>) -> io::Result<String> {
         Query::Search { query, scope, .. } => Some(scope.prepare(query)?),
         _ => None,
     };
-    let cookie = match auth::credential()?.get_password() {
-        Ok(cookie) => cookie,
-        Err(keyring::Error::NoEntry) => {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "Not authenticated; run yuque auth login",
-            ));
-        }
-        Err(_) => return Err(io::Error::other("Could not read credential")),
-    };
+    let cookie = auth::stored_cookie()?;
     let route = match query {
         Query::User => Route::User,
         Query::Books | Query::Book(_) => Route::Books,

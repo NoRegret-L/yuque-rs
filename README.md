@@ -51,12 +51,20 @@ These commands return only selected identity/book metadata as JSON on stdout. Er
 
 Web API references: [yuque-cookie-plugin](https://github.com/c-sunc6/yuque-cookie-plugin), [yuque-cli](https://pypi.org/project/yuque-cli/0.1.0/). Additional Web API route reference: [yuque-ai-mcp](https://github.com/yehuoshun/yuque-ai-mcp/tree/main/server/src/web-doc). MCP will wrap CLI commands, not duplicate the HTTP layer.
 
+## P3.1 experimental creation
+
+```sh
+yuque doc create <book-id> --title "Example" --file example.md --json
+```
+
+Explicitly creates a new Markdown document with public=0 and requests catalog append. The book's own visibility policy still applies. Supply UTF-8 Markdown from a regular local file (32 MiB input budget). The stored Cookie must contain exactly one yuque_ctoken. The CLI sends one POST, then reads native Markdown to check title and body (CRLF normalized). If the outcome is uncertain or readback fails, inspect the book before retrying; creation is not idempotent. No automatic rollback, overwrite, or delete. Real-account creation and catalog attachment remain unverified. Reference: [createMarkdownDoc](https://github.com/c-sunc6/yuque-cookie-plugin/blob/main/src/client-cookie.ts).
+
 ## Automated previews
 
-Pushes to the maintainer's feat/p2-read-api or preview/* branches run Windows CI and publish the exact tested executable to a GitHub prerelease and the main Scoop bucket automatically. Preview versions use the workspace version and CI run number (numbers may skip). Other PRs do not publish; stable releases retain their explicit tag workflow. A failed check prevents publishing, and a newer or stable bucket version cannot be downgraded by a preview. Publication uses a separate lightweight job and no second Rust build.
+Pushes to the maintainer's preview/* branches run Windows CI and publish the exact tested executable to a GitHub prerelease and the main Scoop bucket automatically. Preview versions use the workspace version and CI run number (numbers may skip). Other PRs do not publish; stable releases retain their explicit tag workflow. A failed check prevents publishing, and a newer or stable bucket version cannot be downgraded by a preview. Publication uses a separate lightweight job and no second Rust build.
 
 ## Development
 
-Use the committed Cargo.lock and run cargo fmt, Clippy and workspace tests. Current CI and binary distribution target Windows x64 only. macOS and Linux builds and native credential-store validation are paused; portable source code is retained. In PowerShell, invoke a downloaded executable as `.\yuque.exe` unless it is on PATH. No stable release or document writes yet.
+Use the committed Cargo.lock and run cargo fmt, Clippy and workspace tests. Current CI and binary distribution target Windows x64 only. macOS and Linux builds and native credential-store validation are paused; portable source code is retained. In PowerShell, invoke a downloaded executable as `.\yuque.exe` unless it is on PATH. No stable release or document updates yet.
 
 License selection pending maintainer decision.

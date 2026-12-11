@@ -1,0 +1,123 @@
+//! Explicit, single-attempt document creation.
+use crate::{auth, http, read};
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+use std::{
+    fs::File,
+    io::{self, Read},
+    path::Path,
+};
+
+// Bound local input as well as the existing HTTP response budget.
+const MAX_BODY_BYTES: u64 = 32 * 1024 * 1024;
+
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+
+fn payload(book: u64, title: &str, body: &str) -> io::Result<Value> {
+    if book == 0 || title.trim().is_empty() || body.trim().is_empty() {
+        return Err(invalid("Expected a book ID, nonempty title and Markdown body"));
+    }
+    Ok(json!({
+        "book_id": book,
+        "title": title,
+        "format": "markdown",
+        "body": body,
+        "body_draft": body,
+        "public": 0,
+        "insert_to_catalog": true,
+        "action": "appendByDocs",
+        "target_uuid": ""
+    }))
+}
+
+fn load(path: &Path) -> io::Result<String> {
+    let file = File::open(path).map_err(|_| invalid("Cannot open Markdown file"))?;
+    if !file.metadata()?.is_file() {
+        return Err(invalid("Expected a regular Markdown file"));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BODY_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BODY_BYTES {
+        return Err(invalid("Markdown file exceeds size limit"));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| invalid("Expected UTF-8 Markdown"))?;
+    Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
+}
+
+fn created_id(body: Option<&Value>, book: u64) -> io::Result<u64> {
+    let unknown = || io::Error::other("Create outcome unknown; inspect book before retrying");
+    let body = body.ok_or_else(unknown)?;
+    let doc = body.get("data").unwrap_or(body);
+    if let Some(actual) = doc.get("book_id")
+        && actual.as_u64() != Some(book)
+    {
+        return Err(unknown());
+    }
+    doc["id"].as_u64().filter(|id| *id > 0).ok_or_else(unknown)
+}
+
+fn verify(result: &Value, title: &str, body: &str) -> bool {
+    result["title"].as_str() == Some(title)
+        && result["body"].as_str().is_some_and(|actual| {
+            actual.replace("\r\n", "\n") == body.replace("\r\n", "\n")
+        })
+}
+
+pub fn create(book: u64, title: &str, path: &Path) -> io::Result<String> {
+    let body = load(path)?;
+    let payload = payload(book, title, &body)?;
+    let cookie = auth::stored_cookie()?;
+    let (status, response) = http::create_doc(&cookie, &payload)?;
+    if status == StatusCode::UNAUTHORIZED {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Not authenticated; run yuque auth login",
+        ));
+    }
+    if !status.is_success() {
+        return Err(io::Error::other(format!(
+            "Create HTTP {}; inspect book before retrying",
+            status.as_u16()
+        )));
+    }
+    let doc = created_id(response.as_ref(), book)?;
+    let checked = http::get(&cookie, http::Route::Markdown { book, doc })
+        .and_then(|(status, body)| {
+            read::project(read::Query::Markdown { book, doc }, status, body.as_ref())
+        });
+    if !checked.is_ok_and(|result| verify(&result, title, &body)) {
+        return Err(io::Error::other(format!(
+            "Document {doc} created; readback not verified. Do not retry creation"
+        )));
+    }
+    Ok(json!({"book_id":book,"doc_id":doc,"verified":true}).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creation_payload_is_private_and_explicit() {
+        let data = payload(7, "Example", "# Body").unwrap();
+        assert_eq!(data["public"], 0);
+        assert_eq!(data["book_id"], 7);
+        assert_eq!(data["format"], "markdown");
+        assert_eq!(data["body"], data["body_draft"]);
+        assert!(payload(0, "Example", "# Body").is_err());
+        assert!(payload(7, " ", "# Body").is_err());
+        assert!(payload(7, "Example", "").is_err());
+    }
+
+    #[test]
+    fn creation_response_checks_identity_and_readback() {
+        assert_eq!(created_id(Some(&json!({"data":{"id":8,"book_id":7}})), 7).unwrap(), 8);
+        assert!(created_id(Some(&json!({"data":{"id":8,"book_id":9}})), 7).is_err());
+        assert!(created_id(Some(&json!({"data":{"id":0}})), 7).is_err());
+        let result = json!({"title":"Example","body":"a\nb"});
+        assert!(verify(&result, "Example", "a\r\nb"));
+        assert!(!verify(&result, "Example", "different"));
+    }
+}

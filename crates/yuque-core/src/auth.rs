@@ -31,6 +31,17 @@ pub(crate) fn credential() -> io::Result<keyring::Entry> {
         .map_err(|_| io::Error::other("Credential store unavailable"))
 }
 
+pub(crate) fn stored_cookie() -> io::Result<String> {
+    match credential()?.get_password() {
+        Ok(cookie) => Ok(cookie),
+        Err(keyring::Error::NoEntry) => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Not authenticated; run yuque auth login",
+        )),
+        Err(_) => Err(io::Error::other("Could not read credential")),
+    }
+}
+
 pub(crate) fn classify(status: StatusCode, body: Option<&serde_json::Value>) -> Session {
     if status == StatusCode::UNAUTHORIZED {
         return Session::Unauthenticated;

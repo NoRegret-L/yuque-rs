@@ -84,7 +84,11 @@ pub fn verify_existing(book: u64, doc: u64, title: &str, path: &Path) -> io::Res
     let _ = payload(book, title, &body)?;
     let cookie = auth::stored_cookie()?;
     let (status, response) = http::get(&cookie, http::Route::Markdown { book, doc })?;
-    let result = read::project(read::Query::Markdown { book, doc }, status, response.as_ref())?;
+    let result = read::project(
+        read::Query::Markdown { book, doc },
+        status,
+        response.as_ref(),
+    )?;
     if !verify(&result, title, &body) {
         return Err(io::Error::other("Document readback not verified"));
     }

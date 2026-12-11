@@ -30,7 +30,6 @@ fn edit_fields(book: u64, doc: u64, body: Option<&Value>) -> io::Result<Value> {
         return Err(invalid());
     }
     let fields = [
-        "id",
         "title",
         "format",
         "slug",
@@ -41,13 +40,12 @@ fn edit_fields(book: u64, doc: u64, body: Option<&Value>) -> io::Result<Value> {
         "body",
         "body_draft",
     ];
-    let mut result = json!({"draft_version": data["draft_version"]});
+    let mut result = json!({"id": doc, "draft_version": data["draft_version"]});
     for key in fields {
         if let Some(value) = data.get(key).and_then(Value::as_str) {
             result[key] = json!(value);
         }
     }
-    result["id"] = json!(doc);
     Ok(result)
 }
 

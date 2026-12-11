@@ -80,3 +80,53 @@ fn create_rejects_invalid_inputs_before_network() {
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
 }
+
+#[test]
+fn update_and_backup_reject_existing_destination() {
+    use std::io::Write;
+
+    let path = std::env::temp_dir().join(format!("yuque-cli-existing-{}", std::process::id()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    let original = b"existing backup";
+    file.write_all(original).unwrap();
+    drop(file);
+
+    let destination = path.to_str().unwrap();
+    for args in [
+        &["doc", "backup", "1", "2", "--out", destination, "--json"][..],
+        &[
+            "doc",
+            "update",
+            "1",
+            "2",
+            "--lake",
+            destination,
+            "--backup",
+            destination,
+            "--json",
+        ][..],
+        &[
+            "doc",
+            "update",
+            "1",
+            "2",
+            "--lake",
+            destination,
+            "--backup",
+            destination,
+            "--apply",
+            "--json",
+        ][..],
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty());
+        assert!(!out.stderr.is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+    std::fs::remove_file(path).unwrap();
+}

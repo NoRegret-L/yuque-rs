@@ -36,8 +36,7 @@ fn main() -> ExitCode {
                 Query::Docs(book)
             });
         }
-        ["doc", "get", book, doc, "--json"]
-        | ["doc", "get", book, doc, "--markdown", "--json"] => {
+        ["doc", "get", book, doc, "--json"] | ["doc", "get", book, doc, "--markdown", "--json"] => {
             let (Some(book), Some(doc)) = (positive_id(book), positive_id(doc)) else {
                 return invalid_id();
             };

@@ -1,12 +1,6 @@
-use reqwest::{
-    StatusCode,
-    blocking::Client,
-    header::{ACCEPT, CACHE_CONTROL, COOKIE, HeaderValue},
-    redirect::Policy,
-};
-use std::{io, time::Duration};
-
-const ENDPOINT: &str = "https://www.yuque.com/api/mine";
+use crate::http::{self, Route};
+use reqwest::StatusCode;
+use std::io;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Session {
@@ -32,22 +26,12 @@ pub enum Action {
     Logout,
 }
 
-fn credential() -> io::Result<keyring::Entry> {
+pub(crate) fn credential() -> io::Result<keyring::Entry> {
     keyring::Entry::new("yuque-rs", "session")
         .map_err(|_| io::Error::other("Credential store unavailable"))
 }
 
-fn cookie_header(cookie: &str) -> io::Result<HeaderValue> {
-    if cookie.trim().is_empty() || !cookie.contains('=') || cookie.contains(['\r', '\n']) {
-        return Err(io::Error::other("Invalid Cookie header"));
-    }
-    let mut value =
-        HeaderValue::from_str(cookie).map_err(|_| io::Error::other("Invalid Cookie header"))?;
-    value.set_sensitive(true);
-    Ok(value)
-}
-
-fn classify(status: StatusCode, body: Option<&serde_json::Value>) -> Session {
+pub(crate) fn classify(status: StatusCode, body: Option<&serde_json::Value>) -> Session {
     if status == StatusCode::UNAUTHORIZED {
         return Session::Unauthenticated;
     }
@@ -70,25 +54,7 @@ fn classify(status: StatusCode, body: Option<&serde_json::Value>) -> Session {
 }
 
 fn verify(cookie: &str) -> io::Result<Session> {
-    let header = cookie_header(cookie)?;
-    let client = Client::builder()
-        .redirect(Policy::none())
-        .no_proxy()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|_| io::Error::other("HTTP client unavailable"))?;
-    let response = client
-        .get(ENDPOINT)
-        .header(COOKIE, header)
-        .header(ACCEPT, "application/json")
-        .header(CACHE_CONTROL, "no-store")
-        .send()
-        .map_err(|_| io::Error::other("Session verification request failed"))?;
-    let status = response.status();
-    if !status.is_success() {
-        return Ok(classify(status, None));
-    }
-    let body = response.json::<serde_json::Value>().ok();
+    let (status, body) = http::get(cookie, Route::User)?;
     Ok(classify(status, body.as_ref()))
 }
 
@@ -163,8 +129,8 @@ mod tests {
     #[test]
     fn cookie_rejects_header_injection() {
         for invalid in ["", " ", "invalid", "a=b\r\nX-Test: bad"] {
-            assert!(cookie_header(invalid).is_err());
+            assert!(http::cookie_header(invalid).is_err());
         }
-        assert!(cookie_header("a=b; c=d").unwrap().is_sensitive());
+        assert!(http::cookie_header("a=b; c=d").unwrap().is_sensitive());
     }
 }

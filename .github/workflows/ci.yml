@@ -1,20 +1,21 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, 'feat/p2-read-api', 'preview/**']
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
 env:
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: always
 jobs:
   test:
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (github.head_ref != 'feat/p2-read-api' && !startsWith(github.head_ref, 'preview/'))
+    runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -24,52 +25,79 @@ jobs:
         with:
           toolchain: 1.100.1
           components: rustfmt, clippy
+      - run: cargo fmt --all -- --check
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo fmt --all -- --check
+          save-if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
+      - name: Validate Scoop manifest generation
+        run: python -m unittest discover -s scripts -p 'test_*.py'
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-  preview:
-    needs: test
-    if: github.event_name == 'pull_request' && github.head_ref == 'feat/p1-browser-auth' || github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: linux-x64
-            binary: yuque
-          - os: windows-latest
-            target: windows-x64
-            binary: yuque.exe
-          - os: macos-15
-            target: macos-arm64
-            binary: yuque
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
-        with:
-          toolchain: 1.100.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          cache-bin: false
-          save-if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-      - name: Test and build preview in one profile
-        shell: bash
+      - name: Build and smoke test Windows preview
         run: |
-          cargo test --workspace --locked
           cargo build --locked -p yuque-cli
-          target/debug/${{ matrix.binary }} --version
-          target/debug/${{ matrix.binary }} --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./target/debug/yuque.exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./target/debug/yuque.exe --help
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         with:
-          name: yuque-p1-preview-${{ matrix.target }}
-          path: target/debug/${{ matrix.binary }}
+          name: yuque-preview-windows-x64
+          path: target/debug/yuque.exe
           if-no-files-found: error
           retention-days: 7
+  publish-preview:
+    needs: test
+    if: github.event_name == 'push' && github.repository == 'NoRegret-L/yuque-rs' && (github.ref == 'refs/heads/feat/p2-read-api' || startsWith(github.ref, 'refs/heads/preview/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: scoop-publication
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
+          path: bucket-repo
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: yuque-preview-windows-x64
+          path: preview
+      - name: Package and publish tested preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=$(python source/scripts/preview_tag.py source/Cargo.toml "$GITHUB_RUN_NUMBER" bucket-repo/bucket/yuque.json)
+          test -s preview/yuque.exe
+          mkdir dist
+          python -m zipfile -c dist/yuque-x86_64-pc-windows-msvc.zip preview/yuque.exe
+          python source/scripts/scoop_manifest.py dist/yuque-x86_64-pc-windows-msvc.zip "$tag" "$GITHUB_REPOSITORY" dist/yuque.json
+          (cd dist && sha256sum *.zip > SHA256SUMS)
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern yuque.json --dir existing
+            cmp existing/yuque.json dist/yuque.json
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "yuque-rs ${tag#v}" --notes "Windows x64 debug preview from CI run $GITHUB_RUN_ID. Not a stable release." dist/*.zip dist/SHA256SUMS dist/yuque.json
+          fi
+          mkdir -p bucket-repo/bucket
+          cp dist/yuque.json bucket-repo/bucket/yuque.json
+          cd bucket-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bucket/yuque.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(scoop): publish $tag"
+            git push origin HEAD:main
+          fi

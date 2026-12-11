@@ -21,6 +21,7 @@ pub(crate) enum Route<'a> {
     Toc(u64),
     Docs(u64),
     Doc { book: u64, doc: u64 },
+    Markdown { book: u64, doc: u64 },
 }
 
 impl Route<'_> {
@@ -41,6 +42,9 @@ impl Route<'_> {
             }
             Self::Toc(book) => format!("https://www.yuque.com/api/catalog_nodes?book_id={book}"),
             Self::Docs(book) => format!("https://www.yuque.com/api/docs?book_id={book}"),
+            Self::Markdown { book, doc } => {
+                format!("https://www.yuque.com/api/docs/{doc}?book_id={book}&mode=markdown")
+            }
             Self::Doc { book, doc } => {
                 format!("https://www.yuque.com/api/docs/{doc}?book_id={book}")
             }

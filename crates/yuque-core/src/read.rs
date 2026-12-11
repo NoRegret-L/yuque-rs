@@ -4,17 +4,64 @@ use crate::{
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
-use std::io;
+use std::{collections::BTreeSet, io};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchScope {
+    Related,
+    Public,
+    All,
+}
+
+impl SearchScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Related => "related",
+            Self::Public => "public",
+            Self::All => "all",
+        }
+    }
+
+    pub fn prepare(self, query: &str) -> io::Result<String> {
+        let lower = query.to_ascii_lowercase();
+        if query.trim().is_empty()
+            || lower.contains("is:related")
+            || lower.contains("is:public")
+            || (self == Self::Related && lower.contains("url:"))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Use --scope for visibility; url: requires --scope all or public",
+            ));
+        }
+        Ok(match self {
+            Self::All => query.to_owned(),
+            _ => format!("{query} is:{}", self.as_str()),
+        })
+    }
+}
 
 #[derive(Clone, Copy)]
 pub enum Query<'a> {
     User,
     Books,
-    Search { query: &'a str, page: u64 },
+    Search {
+        query: &'a str,
+        page: u64,
+        scope: SearchScope,
+    },
     Book(u64),
     Toc(u64),
     Docs(u64),
-    Doc { book: u64, doc: u64 },
+    DocsCheck(u64),
+    Doc {
+        book: u64,
+        doc: u64,
+    },
+    Markdown {
+        book: u64,
+        doc: u64,
+    },
 }
 
 fn project(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> io::Result<Value> {
@@ -64,7 +111,7 @@ fn project(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> io::Re
             }
             Ok(json!(result))
         }
-        Query::Search { page, .. } => {
+        Query::Search { page, scope, .. } => {
             let hits = data
                 .get("hits")
                 .and_then(Value::as_array)
@@ -93,6 +140,7 @@ fn project(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> io::Re
             }
             Ok(json!({
                 "page": page,
+                "scope": scope.as_str(),
                 "returned": result.len(),
                 "total": data.get("totalHits").and_then(Value::as_u64),
                 "data": result
@@ -125,7 +173,7 @@ fn project(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> io::Re
             }
             Ok(json!(result))
         }
-        Query::Docs(_) => {
+        Query::Docs(_) | Query::DocsCheck(_) => {
             let docs = data.as_array().ok_or_else(invalid)?;
             let mut result = Vec::with_capacity(docs.len());
             for doc in docs {
@@ -141,7 +189,7 @@ fn project(query: Query<'_>, status: StatusCode, body: Option<&Value>) -> io::Re
                 "data": result
             }))
         }
-        Query::Doc { doc, .. } => {
+        Query::Doc { doc, .. } | Query::Markdown { doc, .. } => {
             validate_doc(data)?;
             if data["id"].as_u64() != Some(doc) {
                 return Err(invalid());
@@ -195,7 +243,35 @@ fn validate_doc(value: &Value) -> io::Result<()> {
     }
 }
 
+fn coverage(list: &Value, toc: &Value) -> io::Result<Value> {
+    let invalid = || io::Error::other("Unexpected catalog coverage input");
+    let docs = list["data"].as_array().ok_or_else(invalid)?;
+    let nodes = toc.as_array().ok_or_else(invalid)?;
+    let ids: BTreeSet<_> = docs.iter().filter_map(|doc| doc["id"].as_u64()).collect();
+    let mut expected = BTreeSet::new();
+    for node in nodes {
+        if node["type"] == "DOC" {
+            let id = node["doc_id"].as_u64().filter(|id| *id > 0);
+            expected.insert(id.ok_or_else(invalid)?);
+        }
+    }
+    let missing: Vec<_> = expected.difference(&ids).copied().collect();
+    let total = list["total"].as_u64();
+    Ok(json!({
+        "catalog_documents": expected.len(),
+        "unique_listed": ids.len(),
+        "duplicate_rows": docs.len() - ids.len(),
+        "missing_catalog_ids": missing,
+        "catalog_covered": missing.is_empty(),
+        "total_matches": total.map(|total| total == ids.len() as u64)
+    }))
+}
+
 pub fn execute(query: Query<'_>) -> io::Result<String> {
+    let prepared = match query {
+        Query::Search { query, scope, .. } => Some(scope.prepare(query)?),
+        _ => None,
+    };
     let cookie = match auth::credential()?.get_password() {
         Ok(cookie) => cookie,
         Err(keyring::Error::NoEntry) => {
@@ -209,13 +285,23 @@ pub fn execute(query: Query<'_>) -> io::Result<String> {
     let route = match query {
         Query::User => Route::User,
         Query::Books | Query::Book(_) => Route::Books,
-        Query::Search { query, page } => Route::Search { query, page },
+        Query::Search { page, .. } => Route::Search {
+            query: prepared.as_deref().expect("prepared search"),
+            page,
+        },
         Query::Toc(book) => Route::Toc(book),
-        Query::Docs(book) => Route::Docs(book),
+        Query::Docs(book) | Query::DocsCheck(book) => Route::Docs(book),
         Query::Doc { book, doc } => Route::Doc { book, doc },
+        Query::Markdown { book, doc } => Route::Markdown { book, doc },
     };
     let (status, body) = http::get(&cookie, route)?;
-    Ok(project(query, status, body.as_ref())?.to_string())
+    let mut result = project(query, status, body.as_ref())?;
+    if let Query::DocsCheck(book) = query {
+        let (status, body) = http::get(&cookie, Route::Toc(book))?;
+        let toc = project(Query::Toc(book), status, body.as_ref())?;
+        result["coverage"] = coverage(&result, &toc)?;
+    }
+    Ok(result.to_string())
 }
 
 #[cfg(test)]
@@ -223,10 +309,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn search_scope_and_conflicts() {
+        assert_eq!(
+            SearchScope::Related.prepare("test").unwrap(),
+            "test is:related"
+        );
+        assert_eq!(
+            SearchScope::Public.prepare("test").unwrap(),
+            "test is:public"
+        );
+        assert_eq!(SearchScope::All.prepare("test").unwrap(), "test");
+        assert!(SearchScope::Related.prepare("test is:PUBLIC").is_err());
+        assert!(SearchScope::Related.prepare("test url:book").is_err());
+    }
+
+    #[test]
+    fn catalog_coverage_reports_missing_and_duplicate_ids() {
+        let list = json!({"data":[{"id":1},{"id":1}],"total":null});
+        let toc = json!([{"type":"DOC","doc_id":1},{"type":"DOC","doc_id":2}]);
+        let result = coverage(&list, &toc).unwrap();
+        assert_eq!(result["missing_catalog_ids"], json!([2]));
+        assert_eq!(result["duplicate_rows"], 1);
+        assert_eq!(result["catalog_covered"], false);
+        assert!(result["total_matches"].is_null());
+    }
+
+    #[test]
     fn search_requires_hits_and_filters_credentials() {
         let query = Query::Search {
             query: "test",
             page: 1,
+            scope: SearchScope::Related,
         };
         let body = json!({"data":{"hits":[{"id":1,"title":"Test","_record":{"id":1,"book_id":2,"joinToken":"secret"}}],"totalHits":3}});
         let result = project(query, StatusCode::OK, Some(&body)).unwrap();

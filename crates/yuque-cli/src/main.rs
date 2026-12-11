@@ -1,8 +1,8 @@
 use std::{env, io, process::ExitCode};
 use yuque_core::auth::{self, Action, Session};
-use yuque_core::read::{self, Query};
+use yuque_core::read::{self, Query, SearchScope};
 
-const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Check OS credential store\n  auth login         Enter Cookie securely\n  auth status        Verify session online\n  auth logout        Remove local credential\n  auth status --json Print session state as JSON\n  user me --json     Read current user\n  book list --json   List personal books\n  book get <id> --json    Read personal book metadata\n  book toc <id> --json    Read catalog nodes\n  doc list <book> --json  List returned document summaries\n  doc get <book> <id> --json Read document content\n  search <query> [--page <n>] --json Search documents\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
+const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Check OS credential store\n  auth login         Enter Cookie securely\n  auth status        Verify session online\n  auth logout        Remove local credential\n  auth status --json Print session state as JSON\n  user me --json     Read current user\n  book list --json   List personal books\n  book get <id> --json    Read personal book metadata\n  book toc <id> --json    Read catalog nodes\n  doc list <book> [--check] --json  List returned document summaries\n  doc get <book> <id> [--markdown] --json Read document content\n  search <query> [--scope related|public|all] [--page <n>] --json Search documents\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -26,27 +26,28 @@ fn main() -> ExitCode {
                 Query::Toc(id)
             });
         }
-        ["doc", "list", book, "--json"] => {
+        ["doc", "list", book, "--json"] | ["doc", "list", book, "--check", "--json"] => {
             let Some(book) = positive_id(book) else {
                 return invalid_id();
             };
-            return run_query(Query::Docs(book));
+            return run_query(if args.len() == 5 {
+                Query::DocsCheck(book)
+            } else {
+                Query::Docs(book)
+            });
         }
-        ["doc", "get", book, doc, "--json"] => {
+        ["doc", "get", book, doc, "--json"]
+        | ["doc", "get", book, doc, "--markdown", "--json"] => {
             let (Some(book), Some(doc)) = (positive_id(book), positive_id(doc)) else {
                 return invalid_id();
             };
-            return run_query(Query::Doc { book, doc });
+            return run_query(if args.len() == 6 {
+                Query::Markdown { book, doc }
+            } else {
+                Query::Doc { book, doc }
+            });
         }
-        ["search", query, "--json"] if !query.trim().is_empty() => {
-            return run_query(Query::Search { query, page: 1 });
-        }
-        ["search", query, "--page", page, "--json"] if !query.trim().is_empty() => {
-            let Some(page) = positive_id(page) else {
-                return invalid_id();
-            };
-            return run_query(Query::Search { query, page });
-        }
+        ["search", query, options @ ..] => return search(query, options),
         ["auth", "login"]
         | ["auth", "logout"]
         | ["auth", "status"]
@@ -89,6 +90,43 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn search(query: &str, options: &[&str]) -> ExitCode {
+    let Some(("--json", pairs)) = options.split_last().map(|(last, rest)| (*last, rest)) else {
+        return invalid_search();
+    };
+    let mut scope = None;
+    let mut page = None;
+    for pair in pairs.chunks(2) {
+        match pair {
+            ["--scope", value] if scope.is_none() => {
+                scope = Some(match *value {
+                    "related" => SearchScope::Related,
+                    "public" => SearchScope::Public,
+                    "all" => SearchScope::All,
+                    _ => return invalid_search(),
+                });
+            }
+            ["--page", value] if page.is_none() => {
+                page = positive_id(value);
+                if page.is_none() {
+                    return invalid_search();
+                }
+            }
+            _ => return invalid_search(),
+        }
+    }
+    run_query(Query::Search {
+        query,
+        page: page.unwrap_or(1),
+        scope: scope.unwrap_or(SearchScope::Related),
+    })
+}
+
+fn invalid_search() -> ExitCode {
+    eprintln!("Invalid search arguments. Run yuque --help.");
+    ExitCode::from(2)
+}
+
 fn positive_id(value: &str) -> Option<u64> {
     if !value.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
@@ -109,10 +147,10 @@ fn run_query(query: Query<'_>) -> ExitCode {
         }
         Err(error) => {
             eprintln!("{error}");
-            ExitCode::from(if error.kind() == io::ErrorKind::PermissionDenied {
-                3
-            } else {
-                1
+            ExitCode::from(match error.kind() {
+                io::ErrorKind::PermissionDenied => 3,
+                io::ErrorKind::InvalidInput => 2,
+                _ => 1,
             })
         }
     }

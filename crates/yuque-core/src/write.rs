@@ -1,5 +1,6 @@
 //! Explicit, single-attempt document creation.
 use crate::{auth, http, read};
+use pulldown_cmark::{Options, Parser, TextMergeStream};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use std::{
@@ -60,11 +61,34 @@ fn created_id(body: Option<&Value>, book: u64) -> io::Result<u64> {
     doc["id"].as_u64().filter(|id| *id > 0).ok_or_else(unknown)
 }
 
+fn equivalent(actual: &str, expected: &str) -> bool {
+    let actual = actual.replace("\r\n", "\n");
+    let expected = expected.replace("\r\n", "\n");
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_MATH;
+    TextMergeStream::new(Parser::new_ext(&actual, options))
+        .eq(TextMergeStream::new(Parser::new_ext(&expected, options)))
+}
+
 fn verify(result: &Value, title: &str, body: &str) -> bool {
     result["title"].as_str() == Some(title)
         && result["body"]
             .as_str()
-            .is_some_and(|actual| actual.replace("\r\n", "\n") == body.replace("\r\n", "\n"))
+            .is_some_and(|actual| equivalent(actual, body))
+}
+
+pub fn verify_existing(book: u64, doc: u64, title: &str, path: &Path) -> io::Result<String> {
+    let body = load(path)?;
+    let _ = payload(book, title, &body)?;
+    let cookie = auth::stored_cookie()?;
+    let (status, response) = http::get(&cookie, http::Route::Markdown { book, doc })?;
+    let result = read::project(read::Query::Markdown { book, doc }, status, response.as_ref())?;
+    if !verify(&result, title, &body) {
+        return Err(io::Error::other("Document readback not verified"));
+    }
+    Ok(json!({"book_id":book,"doc_id":doc,"verified":true}).to_string())
 }
 
 pub fn create(book: u64, title: &str, path: &Path) -> io::Result<String> {
@@ -100,6 +124,20 @@ pub fn create(book: u64, title: &str, path: &Path) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markdown_roundtrip_preserves_structure() {
+        assert!(equivalent("# Heading\n\nText\r\n", "# Heading\nText\n\n"));
+        assert!(!equivalent("# Heading\nText", "## Heading\nText"));
+        assert!(!equivalent("a\n\nb", "a\nb"));
+        assert!(!equivalent("a  \nb", "a\nb"));
+        assert!(!equivalent("- a\n- b", "- b\n- a"));
+        assert!(!equivalent("```rust\na  b\n```", "```rust\na b\n```"));
+        assert!(!equivalent("[a](https://a.test)", "[a](https://b.test)"));
+        assert!(!equivalent("![a](a.png)", "![a](b.png)"));
+        assert!(!equivalent("- [x] a", "- [ ] a"));
+        assert!(!equivalent("$x+y$", "$x-y$"));
+    }
 
     #[test]
     fn creation_payload_is_private_and_explicit() {

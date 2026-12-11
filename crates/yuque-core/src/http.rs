@@ -1,5 +1,5 @@
 use reqwest::{
-    StatusCode,
+    Method, StatusCode,
     blocking::Client,
     header::{ACCEPT, CACHE_CONTROL, COOKIE, HeaderValue},
     redirect::Policy,
@@ -118,10 +118,22 @@ fn csrf(cookie: &str) -> io::Result<HeaderValue> {
 }
 
 pub(crate) fn create_doc(cookie: &str, payload: &Value) -> io::Result<(StatusCode, Option<Value>)> {
+    mutate(cookie, Method::POST, "https://www.yuque.com/api/docs", payload)
+}
+
+pub(crate) fn save_lake(cookie: &str, doc: u64, payload: &Value) -> io::Result<(StatusCode, Option<Value>)> {
+    mutate(cookie, Method::PUT, &format!("https://www.yuque.com/api/docs/{doc}/content"), payload)
+}
+
+pub(crate) fn publish(cookie: &str, doc: u64) -> io::Result<(StatusCode, Option<Value>)> {
+    mutate(cookie, Method::PUT, &format!("https://www.yuque.com/api/docs/{doc}/publish"), &serde_json::json!({"id":doc}))
+}
+
+fn mutate(cookie: &str, method: Method, url: &str, payload: &Value) -> io::Result<(StatusCode, Option<Value>)> {
     let header = cookie_header(cookie)?;
     let token = csrf(cookie)?;
     let response = client()?
-        .post("https://www.yuque.com/api/docs")
+        .request(method, url)
         .header(COOKIE, header)
         .header(ACCEPT, "application/json")
         .header("X-CSRF-Token", token)
@@ -131,9 +143,9 @@ pub(crate) fn create_doc(cookie: &str, payload: &Value) -> io::Result<(StatusCod
         .header("User-Agent", "Mozilla/5.0")
         .json(payload)
         .send()
-        .map_err(|_| io::Error::other("Create outcome unknown; inspect book before retrying"))?;
+        .map_err(|_| io::Error::other("Write outcome unknown; inspect document before retrying"))?;
     decode(response)
-        .map_err(|_| io::Error::other("Create outcome unknown; inspect book before retrying"))
+        .map_err(|_| io::Error::other("Write outcome unknown; inspect document before retrying"))
 }
 
 fn decode(response: reqwest::blocking::Response) -> io::Result<(StatusCode, Option<Value>)> {

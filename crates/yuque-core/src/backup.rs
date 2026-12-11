@@ -76,7 +76,7 @@ fn snapshot(book: u64, doc: u64, published: Value, edit: Value) -> io::Result<Va
     }))
 }
 
-fn persist(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn persist(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);
     #[cfg(unix)]
@@ -104,9 +104,21 @@ pub fn create(book: u64, doc: u64, path: &Path) -> io::Result<String> {
         return Err(invalid("Backup already exists; choose a new path"));
     }
     let cookie = auth::stored_cookie()?;
-    let (status, body) = http::get(&cookie, http::Route::Doc { book, doc })?;
+    let data = capture(&cookie, book, doc)?;
+    let bytes = serde_json::to_vec(&data)?;
+    persist(path, &bytes)?;
+    Ok(json!({"book_id":book,"doc_id":doc,"bytes":bytes.len(),"verified":true}).to_string())
+}
+
+pub(crate) fn capture(cookie: &str, book: u64, doc: u64) -> io::Result<Value> {
+    let (status, body) = http::get(cookie, http::Route::Doc { book, doc })?;
     let published = read::project(read::Query::Doc { book, doc }, status, body.as_ref())?;
-    let (status, body) = http::get(&cookie, http::Route::Edit { book, doc })?;
+    let edit = edit(cookie, book, doc)?;
+    snapshot(book, doc, published, edit)
+}
+
+pub(crate) fn edit(cookie: &str, book: u64, doc: u64) -> io::Result<Value> {
+    let (status, body) = http::get(cookie, http::Route::Edit { book, doc })?;
     if status == StatusCode::UNAUTHORIZED {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -119,11 +131,7 @@ pub fn create(book: u64, doc: u64, path: &Path) -> io::Result<String> {
             status.as_u16()
         )));
     }
-    let edit = edit_fields(book, doc, body.as_ref())?;
-    let data = snapshot(book, doc, published, edit)?;
-    let bytes = serde_json::to_vec(&data)?;
-    persist(path, &bytes)?;
-    Ok(json!({"book_id":book,"doc_id":doc,"bytes":bytes.len(),"verified":true}).to_string())
+    edit_fields(book, doc, body.as_ref())
 }
 
 #[cfg(test)]

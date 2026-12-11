@@ -1,0 +1,113 @@
+//! Experimental native Lake replacement with explicit preflight and backup.
+use crate::{auth, backup, http, read, write};
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+use std::{io, path::Path};
+
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+
+fn plan(snapshot: &Value, body: &str) -> io::Result<u64> {
+    let edit = &snapshot["edit"];
+    if !body.starts_with("<!doctype lake>") || body.trim() == "<!doctype lake>" {
+        return Err(invalid("Expected native Lake document, not Markdown or HTML"));
+    }
+    if edit["format"] != "lake" {
+        return Err(invalid("Only Lake documents are supported"));
+    }
+    let current = edit["body_asl"].as_str().filter(|s| !s.is_empty());
+    let draft = edit["body_draft_asl"].as_str();
+    if current.is_none() || draft.is_none() || current != draft {
+        return Err(io::Error::other("Missing or divergent draft; refusing replacement"));
+    }
+    if snapshot["published"]["title"] != edit["title"] {
+        return Err(io::Error::other("Published and edit titles differ"));
+    }
+    edit["draft_version"]
+        .as_u64()
+        .ok_or_else(|| io::Error::other("Missing draft version"))
+}
+
+fn check_status(status: StatusCode, phase: &str) -> io::Result<()> {
+    if status.is_success() {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "{phase} HTTP {}; inspect document before retrying",
+        status.as_u16()
+    )))
+}
+
+pub fn update(
+    book: u64,
+    doc: u64,
+    path: &Path,
+    backup_path: &Path,
+    apply: bool,
+) -> io::Result<String> {
+    if book == 0 || doc == 0 || backup_path.try_exists()? {
+        return Err(invalid("Expected positive IDs and a new backup path"));
+    }
+    let body = write::load(path)?;
+    let cookie = auth::stored_cookie()?;
+    let snapshot = backup::capture(&cookie, book, doc)?;
+    let version = plan(&snapshot, &body)?;
+    if !apply {
+        return Ok(json!({"book_id":book,"doc_id":doc,"draft_version":version,"dry_run":true,"changed":snapshot["edit"]["body_asl"].as_str()!=Some(&body)}).to_string());
+    }
+    if snapshot["edit"]["body_asl"].as_str() == Some(&body) {
+        return Err(invalid("No content change"));
+    }
+    backup::persist(backup_path, &serde_json::to_vec(&snapshot)?)?;
+    if backup::capture(&cookie, book, doc)? != snapshot {
+        return Err(io::Error::other("Document changed since backup; refusing update"));
+    }
+    let payload = json!({
+        "id":doc,
+        "body_asl":body,
+        "body_draft_asl":body,
+        "format":"lake",
+        "save_type":"user",
+        "draft_version":version
+    });
+    let (status, _) = http::save_lake(&cookie, doc, &payload)?;
+    check_status(status, "Draft save")?;
+    let saved = backup::edit(&cookie, book, doc)
+        .map_err(|_| io::Error::other("Draft save uncertain; not publishing"))?;
+    if saved["body_draft_asl"].as_str() != Some(&body)
+        || saved["title"] != snapshot["edit"]["title"]
+        || saved["format"] != "lake"
+    {
+        return Err(io::Error::other("Draft readback mismatch; not publishing"));
+    }
+    let (status, _) = http::publish(&cookie, doc)?;
+    check_status(status, "Publish")?;
+    let (status, response) = http::get(&cookie, http::Route::Doc { book, doc })?;
+    let result = read::project(read::Query::Doc { book, doc }, status, response.as_ref())?;
+    if result["title"] != snapshot["published"]["title"]
+        || result["format"] != "lake"
+        || !["body_asl", "content", "body"]
+            .iter()
+            .any(|key| result[*key].as_str() == Some(&body))
+    {
+        return Err(io::Error::other(
+            "Publish outcome not verified; inspect document and backup before retrying",
+        ));
+    }
+    Ok(json!({"book_id":book,"doc_id":doc,"verified":true}).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_rejects_unpublished_changes_and_non_lake_input() {
+        let mut s = json!({"published":{"title":"Example"},"edit":{"title":"Example","format":"lake","draft_version":0,"body_asl":"old","body_draft_asl":"old"}});
+        assert_eq!(plan(&s, "<!doctype lake><p>new</p>").unwrap(), 0);
+        assert!(plan(&s, "# Markdown").is_err());
+        s["edit"]["body_draft_asl"] = json!("other");
+        assert!(plan(&s, "<!doctype lake><p>new</p>").is_err());
+    }
+}

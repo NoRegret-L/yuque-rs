@@ -35,17 +35,17 @@ fn payload(book: u64, title: &str, body: &str) -> io::Result<Value> {
     }))
 }
 
-fn load(path: &Path) -> io::Result<String> {
-    let file = File::open(path).map_err(|_| invalid("Cannot open Markdown file"))?;
+pub(crate) fn load(path: &Path) -> io::Result<String> {
+    let file = File::open(path).map_err(|_| invalid("Cannot open input file"))?;
     if !file.metadata()?.is_file() {
-        return Err(invalid("Expected a regular Markdown file"));
+        return Err(invalid("Expected a regular input file"));
     }
     let mut bytes = Vec::new();
     file.take(MAX_BODY_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_BODY_BYTES {
-        return Err(invalid("Markdown file exceeds size limit"));
+        return Err(invalid("Input file exceeds size limit"));
     }
-    let text = String::from_utf8(bytes).map_err(|_| invalid("Expected UTF-8 Markdown"))?;
+    let text = String::from_utf8(bytes).map_err(|_| invalid("Expected UTF-8 input"))?;
     Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
 }
 

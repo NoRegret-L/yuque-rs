@@ -65,7 +65,16 @@ Explicitly creates a new Markdown document with public=0 and requests catalog ap
 yuque doc backup <book-id> <doc-id> --out snapshot.json --json
 ```
 
-Read-only backup captures published content and edit-mode draft fields with draft_version. Known fields only; no raw response or session headers. The output file must not exist. The CLI creates it exclusively, syncs and compares the bytes read back through the same file handle. Use a private local directory: Windows inherits directory ACLs, Unix requests mode 0600. The snapshot contains private document content; it is not encrypted. On local write failure a partial file may remain; never treat it as verified. Published and edit reads are sequential, not an atomic server snapshot. Attachments, arbitrary serializer metadata, restoration and concurrent editing safety are not guaranteed. Real-account backup validation is pending.
+Read-only backup captures published content and edit-mode draft fields with draft_version. Known fields only; no raw response or session headers. The output file must not exist. The CLI creates it exclusively, syncs and compares the bytes read back through the same file handle. Use a private local directory: Windows inherits directory ACLs, Unix requests mode 0600. The snapshot contains private document content; it is not encrypted. On local write failure a partial file may remain; never treat it as verified. Published and edit reads are sequential, not an atomic server snapshot. Attachments, arbitrary serializer metadata, restoration and concurrent editing safety are not guaranteed. Real-account backup and no-overwrite validation succeeded.
+
+## P3.3 experimental Lake replacement
+
+```sh
+yuque doc update <book-id> <doc-id> --lake replacement.lake --backup new-snapshot.json --json
+yuque doc update <book-id> <doc-id> --lake replacement.lake --backup new-snapshot.json --apply --json
+```
+
+Default is read-only preflight. Explicit --apply requires a new backup, checks the snapshot again, saves a native Lake draft with draft_version, verifies draft bytes and publishes, then checks published bytes. Rejects divergent drafts, non-Lake documents and unchanged content. No Markdown replacement, automatic rollback or retry. The Lake prefix is only a format guard, not full schema validation. Server enforcement of revision conflicts, publication races and exact serialization remain unverified. Use only disposable documents without concurrent editors. Errors after saving may leave an unpublished draft; inspect before retrying. Reference: [applyLakeDoc](https://github.com/c-sunc6/yuque-cookie-plugin/blob/main/src/client-cookie.ts).
 
 ## Automated previews
 

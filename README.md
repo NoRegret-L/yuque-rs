@@ -76,6 +76,12 @@ yuque doc update <book-id> <doc-id> --lake replacement.lake --backup new-snapsho
 
 Default is read-only preflight. Explicit --apply requires a new backup, checks the snapshot again, saves a native Lake draft with draft_version, verifies draft bytes and publishes, then checks published bytes. Rejects divergent drafts, non-Lake documents and unchanged content. No Markdown replacement, automatic rollback or retry. The Lake prefix is only a format guard, not full schema validation. Real-account Lake save, publish, backup and Markdown readback succeeded on Windows x64. Server enforcement of revision conflicts and publication races remain unverified. The CLI also compares published and edit content before saving and checks the snapshot again before publishing. Automatic HTTP retries are disabled. Use only disposable documents without concurrent editors. Errors after saving may leave an unpublished draft; inspect before retrying. Reference: [applyLakeDoc](https://github.com/c-sunc6/yuque-cookie-plugin/blob/main/src/client-cookie.ts).
 
+## P3 safety acceptance and P4 boundary
+
+Windows CI covers existing backup preservation, local Lake input rejection, uncertain publish readback, and ordered update execution with injected failures and conflicts. The scripted transaction tests establish client-side sequencing, not server atomicity.
+
+For automation, successful JSON is written to stdout; errors are written to stderr with a nonzero exit status. A write-related error does not establish that no remote mutation occurred. Inspect the document and backup before any retry. P4 should start with read-only MCP tools wrapping the CLI; write exposure requires a separate safety review. Do not pass cookies to MCP or expose credentials in tool results.
+
 ## Automated previews
 
 Pushes to the maintainer's preview/* branches run Windows CI and publish the exact tested executable to a GitHub prerelease and the main Scoop bucket automatically. Preview versions use the workspace version and CI run number (numbers may skip). Other PRs do not publish; stable releases retain their explicit tag workflow. A failed check prevents publishing, and a newer or stable bucket version cannot be downgraded by a preview. Publication uses a separate lightweight job and no second Rust build.

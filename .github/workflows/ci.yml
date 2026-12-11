@@ -34,10 +34,9 @@ jobs:
         run: python -m unittest discover -s scripts -p 'test_*.py'
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      - name: Build and smoke test Windows preview
+      # CLI integration tests build and execute CARGO_BIN_EXE_yuque.
+      - name: Smoke test the tested Windows executable
         run: |
-          cargo build --locked -p yuque-cli
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./target/debug/yuque.exe --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./target/debug/yuque.exe --help

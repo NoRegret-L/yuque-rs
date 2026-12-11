@@ -2,7 +2,7 @@ use std::{env, io, process::ExitCode};
 use yuque_core::auth::{self, Action, Session};
 use yuque_core::read::{self, Query, SearchScope};
 
-const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Check OS credential store\n  auth login         Enter Cookie securely\n  auth status        Verify session online\n  auth logout        Remove local credential\n  auth status --json Print session state as JSON\n  user me --json     Read current user\n  book list --json   List personal books\n  book get <id> --json    Read personal book metadata\n  book toc <id> --json    Read catalog nodes\n  doc list <book> [--check] --json  List returned document summaries\n  doc get <book> <id> [--markdown] --json Read document content\n  search <query> [--scope related|public|all] [--page <n>] --json Search documents\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
+const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Check OS credential store\n  auth login         Enter Cookie securely\n  auth status        Verify session online\n  auth logout        Remove local credential\n  auth status --json Print session state as JSON\n  user me --json     Read current user\n  book list --json   List personal books\n  book get <id> --json    Read personal book metadata\n  book toc <id> --json    Read catalog nodes\n  doc list <book> [--check] --json  List returned document summaries\n  doc get <book> <id> [--markdown] --json Read document content\n  search <query> [--scope related|public|all] [--page <n>] --json Search documents\n  diagnose search <query> [--scope related|public|all] [--page <n>] --json\n  diagnose markdown <book> <id> --json\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -46,7 +46,14 @@ fn main() -> ExitCode {
                 Query::Doc { book, doc }
             });
         }
-        ["search", query, options @ ..] => return search(query, options),
+        ["search", query, options @ ..] => return search(query, options, false),
+        ["diagnose", "search", query, options @ ..] => return search(query, options, true),
+        ["diagnose", "markdown", book, doc, "--json"] => {
+            let (Some(book), Some(doc)) = (positive_id(book), positive_id(doc)) else {
+                return invalid_id();
+            };
+            return run_result(read::diagnose(Query::Markdown { book, doc }));
+        }
         ["auth", "login"]
         | ["auth", "logout"]
         | ["auth", "status"]
@@ -89,7 +96,7 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn search(query: &str, options: &[&str]) -> ExitCode {
+fn search(query: &str, options: &[&str], diagnostics: bool) -> ExitCode {
     let Some(("--json", pairs)) = options.split_last().map(|(last, rest)| (*last, rest)) else {
         return invalid_search();
     };
@@ -114,11 +121,16 @@ fn search(query: &str, options: &[&str]) -> ExitCode {
             _ => return invalid_search(),
         }
     }
-    run_query(Query::Search {
+    let query = Query::Search {
         query,
         page: page.unwrap_or(1),
         scope: scope.unwrap_or(SearchScope::Related),
-    })
+    };
+    if diagnostics {
+        run_result(read::diagnose(query))
+    } else {
+        run_query(query)
+    }
 }
 
 fn invalid_search() -> ExitCode {
@@ -139,7 +151,11 @@ fn invalid_id() -> ExitCode {
 }
 
 fn run_query(query: Query<'_>) -> ExitCode {
-    match read::execute(query) {
+    run_result(read::execute(query))
+}
+
+fn run_result(result: io::Result<String>) -> ExitCode {
+    match result {
         Ok(json) => {
             println!("{json}");
             ExitCode::SUCCESS

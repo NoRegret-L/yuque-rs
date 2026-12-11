@@ -43,7 +43,7 @@ impl Route<'_> {
             Self::Toc(book) => format!("https://www.yuque.com/api/catalog_nodes?book_id={book}"),
             Self::Docs(book) => format!("https://www.yuque.com/api/docs?book_id={book}"),
             Self::Markdown { book, doc } => {
-                format!("https://www.yuque.com/api/docs/{doc}?book_id={book}&mode=markdown")
+                format!("https://www.yuque.com/api/docs/{doc}?book_id={book}&mode=markdown&merge_dynamic_data=false")
             }
             Self::Doc { book, doc } => {
                 format!("https://www.yuque.com/api/docs/{doc}?book_id={book}")
@@ -70,11 +70,15 @@ pub(crate) fn get(cookie: &str, route: Route<'_>) -> io::Result<(StatusCode, Opt
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|_| io::Error::other("HTTP client unavailable"))?;
-    let response = client
+    let mut request = client
         .get(route.url())
         .header(COOKIE, header)
         .header(ACCEPT, "application/json")
-        .header(CACHE_CONTROL, "no-store")
+        .header(CACHE_CONTROL, "no-store");
+    if matches!(route, Route::Markdown { .. }) {
+        request = request.header("X-Requested-With", "XMLHttpRequest");
+    }
+    let response = request
         .send()
         .map_err(|_| io::Error::other("Yuque request failed"))?;
     let status = response.status();

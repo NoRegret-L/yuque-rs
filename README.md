@@ -52,6 +52,15 @@ These commands return only selected identity/book metadata as JSON on stdout. Er
 
 Web API references: [yuque-cookie-plugin](https://github.com/c-sunc6/yuque-cookie-plugin), [yuque-cli](https://pypi.org/project/yuque-cli/0.1.0/). Additional Web API route reference: [yuque-ai-mcp](https://github.com/yehuoshun/yuque-ai-mcp/tree/main/server/src/web-doc). MCP will wrap CLI commands, not duplicate the HTTP layer.
 
+## Safe diagnostics
+
+```sh
+yuque diagnose search "keyword" --scope all --json
+yuque diagnose markdown <book-id> <doc-id> --json
+```
+
+Diagnostics issue the same read-only request as the corresponding command and return HTTP status, known field types and lengths, and projection status. They never return arbitrary response keys, raw values, document text, search terms or credentials. A successful diagnostic command is not proof that the underlying operation succeeded; inspect http_status and projection_ok. Markdown mode now also requests merge_dynamic_data=false and X-Requested-With as supported by the referenced Cookie client. Unfiltered search retains its original wire parameters; a zero result is not silently replaced or merged with another scope.
+
 ## Development
 
 Use the committed Cargo.lock and run cargo fmt, Clippy and workspace tests. Current CI and binary distribution target Windows x64 only. macOS and Linux builds and native credential-store validation are paused; portable source code is retained. In PowerShell, invoke a downloaded executable as `.\yuque.exe` unless it is on PATH. No stable release or document writes yet.

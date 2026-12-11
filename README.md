@@ -57,7 +57,15 @@ Web API references: [yuque-cookie-plugin](https://github.com/c-sunc6/yuque-cooki
 yuque doc create <book-id> --title "Example" --file example.md --json
 ```
 
-Explicitly creates a new Markdown document with public=0 and requests catalog append. The book's own visibility policy still applies. Supply UTF-8 Markdown from a regular local file (32 MiB input budget). The stored Cookie must contain exactly one yuque_ctoken. The CLI sends one POST, then reads native Markdown to check title and parsed Markdown event equivalence (CommonMark plus tables, strikethrough, task lists and math; no general guarantee for proprietary cards). If the outcome is uncertain or readback fails, inspect the book before retrying; creation is not idempotent. No automatic rollback, overwrite, or delete. Real-account creation and catalog attachment succeeded; semantic readback verification remains pending. Use `yuque doc verify <book-id> <doc-id> --title Example --file example.md --json` to verify an existing document without writing. Reference: [createMarkdownDoc](https://github.com/c-sunc6/yuque-cookie-plugin/blob/main/src/client-cookie.ts).
+Explicitly creates a new Markdown document with public=0 and requests catalog append. The book's own visibility policy still applies. Supply UTF-8 Markdown from a regular local file (32 MiB input budget). The stored Cookie must contain exactly one yuque_ctoken. The CLI sends one POST, then reads native Markdown to check title and parsed Markdown event equivalence (CommonMark plus tables, strikethrough, task lists and math; no general guarantee for proprietary cards). If the outcome is uncertain or readback fails, inspect the book before retrying; creation is not idempotent. No automatic rollback, overwrite, or delete. Real-account creation and catalog attachment succeeded; semantic readback verification and negative verification succeeded. Use `yuque doc verify <book-id> <doc-id> --title Example --file example.md --json` to verify an existing document without writing. Reference: [createMarkdownDoc](https://github.com/c-sunc6/yuque-cookie-plugin/blob/main/src/client-cookie.ts).
+
+## P3.2 experimental backup
+
+```sh
+yuque doc backup <book-id> <doc-id> --out snapshot.json --json
+```
+
+Read-only backup captures published content and edit-mode draft fields with draft_version. Known fields only; no raw response or session headers. The output file must not exist. The CLI creates it exclusively, syncs and compares the bytes read back through the same file handle. Use a private local directory: Windows inherits directory ACLs, Unix requests mode 0600. The snapshot contains private document content; it is not encrypted. On local write failure a partial file may remain; never treat it as verified. Published and edit reads are sequential, not an atomic server snapshot. Attachments, arbitrary serializer metadata, restoration and concurrent editing safety are not guaranteed. Real-account backup validation is pending.
 
 ## Automated previews
 

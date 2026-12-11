@@ -22,6 +22,7 @@ pub(crate) enum Route<'a> {
     Docs(u64),
     Doc { book: u64, doc: u64 },
     Markdown { book: u64, doc: u64 },
+    Edit { book: u64, doc: u64 },
 }
 
 impl Route<'_> {
@@ -46,6 +47,9 @@ impl Route<'_> {
                 format!(
                     "https://www.yuque.com/api/docs/{doc}?book_id={book}&mode=markdown&merge_dynamic_data=false"
                 )
+            }
+            Self::Edit { book, doc } => {
+                format!("https://www.yuque.com/api/docs/{doc}?book_id={book}&mode=edit")
             }
             Self::Doc { book, doc } => {
                 format!("https://www.yuque.com/api/docs/{doc}?book_id={book}")
@@ -74,6 +78,13 @@ pub(crate) fn get(cookie: &str, route: Route<'_>) -> io::Result<(StatusCode, Opt
         .header(CACHE_CONTROL, "no-store");
     if matches!(route, Route::Markdown { .. }) {
         request = request.header("X-Requested-With", "XMLHttpRequest");
+    }
+    if matches!(route, Route::Edit { .. }) {
+        request = request
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header("X-CSRF-Token", csrf(cookie)?)
+            .header("Referer", "https://www.yuque.com/dashboard")
+            .header("User-Agent", "Mozilla/5.0");
     }
     let response = request
         .send()

@@ -67,8 +67,8 @@ impl Server {
                 .responses
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 .expect("MCP response before test deadline");
-            let response: Value = serde_json::from_str(&line)
-                .expect("stdout must contain only JSON-RPC messages");
+            let response: Value =
+                serde_json::from_str(&line).expect("stdout must contain only JSON-RPC messages");
             assert_eq!(response["jsonrpc"], "2.0");
             if response["id"] == id {
                 assert!(response.get("error").is_none(), "{response}");

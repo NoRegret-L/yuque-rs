@@ -34,7 +34,9 @@ fn plan(snapshot: &Value) -> io::Result<u64> {
             "Published content differs from edit content",
         ));
     }
-    if snapshot["published"]["title"] != edit["title"] {
+    if snapshot["published"]["title"].as_str().is_none()
+        || snapshot["published"]["title"] != edit["title"]
+    {
         return Err(io::Error::other("Published and edit titles differ"));
     }
     edit["draft_version"]
@@ -62,7 +64,8 @@ fn check_status(status: StatusCode, phase: &str) -> io::Result<()> {
 
 fn verify_published(result: io::Result<Value>, previous: &Value, body: &str) -> io::Result<()> {
     if result.is_ok_and(|result| {
-        result["title"] == previous["title"]
+        previous["title"].is_string()
+            && result["title"] == previous["title"]
             && result["format"] == "lake"
             && matches_published(&result, body)
     }) {
@@ -94,8 +97,81 @@ pub fn update(
     if snapshot["edit"]["body_asl"].as_str() == Some(&body) {
         return Err(invalid("No content change"));
     }
-    backup::persist(backup_path, &serde_json::to_vec(&snapshot)?)?;
-    if backup::capture(&cookie, book, doc)? != snapshot {
+    let mut remote = RemoteUpdate {
+        cookie: &cookie,
+        book,
+        doc,
+        backup_path,
+    };
+    apply_update(&mut remote, &snapshot, &body, doc, version)?;
+    Ok(json!({"book_id":book,"doc_id":doc,"verified":true}).to_string())
+}
+
+trait UpdateIo {
+    fn persist(&mut self, snapshot: &Value) -> io::Result<()>;
+    fn capture(&mut self) -> io::Result<Value>;
+    fn save(&mut self, payload: &Value) -> io::Result<StatusCode>;
+    fn edit(&mut self) -> io::Result<Value>;
+    fn publish(&mut self) -> io::Result<StatusCode>;
+    fn published(&mut self) -> io::Result<Value>;
+}
+
+struct RemoteUpdate<'a> {
+    cookie: &'a str,
+    book: u64,
+    doc: u64,
+    backup_path: &'a Path,
+}
+
+impl UpdateIo for RemoteUpdate<'_> {
+    fn persist(&mut self, snapshot: &Value) -> io::Result<()> {
+        backup::persist(self.backup_path, &serde_json::to_vec(snapshot)?)
+    }
+
+    fn capture(&mut self) -> io::Result<Value> {
+        backup::capture(self.cookie, self.book, self.doc)
+    }
+
+    fn save(&mut self, payload: &Value) -> io::Result<StatusCode> {
+        http::save_lake(self.cookie, self.doc, payload).map(|(status, _)| status)
+    }
+
+    fn edit(&mut self) -> io::Result<Value> {
+        backup::edit(self.cookie, self.book, self.doc)
+    }
+
+    fn publish(&mut self) -> io::Result<StatusCode> {
+        http::publish(self.cookie, self.doc).map(|(status, _)| status)
+    }
+
+    fn published(&mut self) -> io::Result<Value> {
+        let (status, response) = http::get(
+            self.cookie,
+            http::Route::Doc {
+                book: self.book,
+                doc: self.doc,
+            },
+        )?;
+        read::project(
+            read::Query::Doc {
+                book: self.book,
+                doc: self.doc,
+            },
+            status,
+            response.as_ref(),
+        )
+    }
+}
+
+fn apply_update(
+    remote: &mut impl UpdateIo,
+    snapshot: &Value,
+    body: &str,
+    doc: u64,
+    version: u64,
+) -> io::Result<()> {
+    remote.persist(snapshot)?;
+    if remote.capture()? != *snapshot {
         return Err(io::Error::other(
             "Document changed since backup; refusing update",
         ));
@@ -108,36 +184,142 @@ pub fn update(
         "save_type":"user",
         "draft_version":version
     });
-    let (status, _) = http::save_lake(&cookie, doc, &payload)?;
-    check_status(status, "Draft save")?;
-    let saved = backup::edit(&cookie, book, doc)
+    check_status(remote.save(&payload)?, "Draft save")?;
+    let saved = remote
+        .edit()
         .map_err(|_| io::Error::other("Draft save uncertain; not publishing"))?;
-    if saved["body_draft_asl"].as_str() != Some(&body)
+    if saved["body_draft_asl"].as_str() != Some(body)
         || saved["title"] != snapshot["edit"]["title"]
         || saved["format"] != "lake"
     {
         return Err(io::Error::other("Draft readback mismatch; not publishing"));
     }
-    let latest = backup::capture(&cookie, book, doc)
+    let latest = remote
+        .capture()
         .map_err(|_| io::Error::other("Prepublish check failed; not publishing"))?;
     if latest["published"] != snapshot["published"] || latest["edit"] != saved {
         return Err(io::Error::other(
             "Document changed before publish; not publishing",
         ));
     }
-    let (status, _) = http::publish(&cookie, doc)?;
-    check_status(status, "Publish")?;
-    let result =
-        http::get(&cookie, http::Route::Doc { book, doc }).and_then(|(status, response)| {
-            read::project(read::Query::Doc { book, doc }, status, response.as_ref())
-        });
-    verify_published(result, &snapshot["published"], &body)?;
-    Ok(json!({"book_id":book,"doc_id":doc,"verified":true}).to_string())
+    check_status(remote.publish()?, "Publish")?;
+    verify_published(remote.published(), &snapshot["published"], body)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct ScriptedUpdate {
+        calls: Vec<&'static str>,
+        fail_at: Option<usize>,
+        conflict_at: Option<usize>,
+        snapshot: Value,
+    }
+
+    impl ScriptedUpdate {
+        fn step(&mut self, name: &'static str) -> io::Result<()> {
+            self.calls.push(name);
+            if self.fail_at == Some(self.calls.len()) {
+                return Err(io::Error::other("injected failure"));
+            }
+            Ok(())
+        }
+
+        fn saved(&self) -> Value {
+            let mut edit = self.snapshot["edit"].clone();
+            edit["body_draft_asl"] = json!("new");
+            edit
+        }
+    }
+
+    impl UpdateIo for ScriptedUpdate {
+        fn persist(&mut self, snapshot: &Value) -> io::Result<()> {
+            assert_eq!(snapshot, &self.snapshot);
+            self.step("backup")
+        }
+
+        fn capture(&mut self) -> io::Result<Value> {
+            self.step("capture")?;
+            let mut snapshot = self.snapshot.clone();
+            if self.calls.len() > 2 {
+                snapshot["edit"] = self.saved();
+            }
+            if self.conflict_at == Some(self.calls.len()) {
+                snapshot["published"]["content"] = json!("concurrent");
+            }
+            Ok(snapshot)
+        }
+
+        fn save(&mut self, payload: &Value) -> io::Result<StatusCode> {
+            assert_eq!(payload["id"], 7);
+            assert_eq!(payload["draft_version"], 0);
+            assert_eq!(payload["body_draft_asl"], "new");
+            self.step("save")?;
+            Ok(StatusCode::OK)
+        }
+
+        fn edit(&mut self) -> io::Result<Value> {
+            self.step("edit")?;
+            let mut edit = self.saved();
+            if self.conflict_at == Some(self.calls.len()) {
+                edit["body_draft_asl"] = json!("concurrent");
+            }
+            Ok(edit)
+        }
+
+        fn publish(&mut self) -> io::Result<StatusCode> {
+            self.step("publish")?;
+            Ok(StatusCode::OK)
+        }
+
+        fn published(&mut self) -> io::Result<Value> {
+            self.step("published")?;
+            Ok(json!({"title":"Example","format":"lake","content":"new"}))
+        }
+    }
+
+    #[test]
+    fn transaction_stops_at_first_failure_or_conflict() {
+        let snapshot = json!({"published":{"title":"Example","content":"old"},"edit":{"title":"Example","format":"lake","draft_version":0,"body_asl":"old","body_draft_asl":"old"}});
+        let order = [
+            "backup",
+            "capture",
+            "save",
+            "edit",
+            "capture",
+            "publish",
+            "published",
+        ];
+        for failure in 1..=order.len() {
+            let mut remote = ScriptedUpdate {
+                calls: Vec::new(),
+                fail_at: Some(failure),
+                conflict_at: None,
+                snapshot: snapshot.clone(),
+            };
+            assert!(apply_update(&mut remote, &snapshot, "new", 7, 0).is_err());
+            assert_eq!(remote.calls, order[..failure]);
+        }
+        for conflict in [2, 4, 5] {
+            let mut remote = ScriptedUpdate {
+                calls: Vec::new(),
+                fail_at: None,
+                conflict_at: Some(conflict),
+                snapshot: snapshot.clone(),
+            };
+            assert!(apply_update(&mut remote, &snapshot, "new", 7, 0).is_err());
+            assert_eq!(remote.calls, order[..conflict]);
+        }
+        let mut remote = ScriptedUpdate {
+            calls: Vec::new(),
+            fail_at: None,
+            conflict_at: None,
+            snapshot: snapshot.clone(),
+        };
+        assert!(apply_update(&mut remote, &snapshot, "new", 7, 0).is_ok());
+        assert_eq!(remote.calls, order);
+    }
 
     #[test]
     fn published_content_cannot_be_masked_by_secondary_field() {

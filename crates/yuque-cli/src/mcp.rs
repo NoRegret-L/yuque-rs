@@ -20,9 +20,9 @@ struct ReadArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct WriteArgs {
-    /// ["doc","create",book_id,"--title",title,"--stdin","--json"]
+    /// CLI create or bound edit argument array.
     command: Vec<String>,
-    /// Markdown content sent to the CLI via stdin, never a local file path.
+    /// Markdown for create; JSON edit request for doc edit. Never a local file path.
     body: String,
 }
 
@@ -49,6 +49,7 @@ fn allowed_write(args: &[&str]) -> bool {
     matches!(
         args,
         ["doc", "create", _, "--title", _, "--stdin", "--json"]
+            | ["doc", "edit", _, _, "--stdin", "--apply", "--json"]
     )
 }
 
@@ -151,7 +152,7 @@ impl Yuque {
     }
 
     #[tool(
-        description = "Mutating operation: require human approval for each invocation. Create Markdown using doc create BOOK --title TITLE --stdin --json and the body field. Never automatically retry uncertain writes."
+        description = "Mutating operation: require human approval for each invocation. Create Markdown or apply a bound Lake batch using doc edit BOOK DOC --stdin --apply --json with JSON in body. Read doc prepare first. Never automatically retry uncertain writes."
     )]
     async fn yuque_write(&self, Parameters(args): Parameters<WriteArgs>) -> CallToolResult {
         route(args.command, Some(args.body), self.allow_write).await

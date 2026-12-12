@@ -41,8 +41,21 @@ pub enum Operation {
 fn plain_tag(name: &str) -> bool {
     matches!(
         name,
-        "p" | "span" | "strong" | "em" | "b" | "i" | "u" | "s" | "br"
-            | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote"
+        "p" | "span"
+            | "strong"
+            | "em"
+            | "b"
+            | "i"
+            | "u"
+            | "s"
+            | "br"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "blockquote"
     )
 }
 
@@ -75,7 +88,10 @@ pub fn nodes(lake: &str) -> io::Result<Vec<Node>> {
     let tree = parse(&input)?;
     let root = tree.root_element();
     let mut result = Vec::new();
-    for node in root.descendants().filter(|node| node.is_element() && *node != root) {
+    for node in root
+        .descendants()
+        .filter(|node| node.is_element() && *node != root)
+    {
         let path = node
             .ancestors()
             .take_while(|ancestor| *ancestor != root)
@@ -88,8 +104,8 @@ pub fn nodes(lake: &str) -> io::Result<Vec<Node>> {
             .collect::<Vec<_>>();
         let path = path.into_iter().rev().collect();
         let raw = node.range();
-        let range = raw.start - WRAPPER.len() + HEADER.len()
-            ..raw.end - WRAPPER.len() + HEADER.len();
+        let range =
+            raw.start - WRAPPER.len() + HEADER.len()..raw.end - WRAPPER.len() + HEADER.len();
         let native_id = node
             .attribute("data-lake-id")
             .or_else(|| node.attribute("id"))
@@ -326,6 +342,13 @@ mod tests {
         assert!(edit(LAKE, &digest(LAKE), &[Operation::Delete { target }]).is_err());
         assert!(nodes("<!doctype lake><p><br></p>").is_err());
         let duplicate = "<!doctype lake><p id='a'>A</p><p id='a'>B</p>";
-        assert!(edit(duplicate, &digest(duplicate), &[Operation::Delete { target: id("a") }]).is_err());
+        assert!(
+            edit(
+                duplicate,
+                &digest(duplicate),
+                &[Operation::Delete { target: id("a") }]
+            )
+            .is_err()
+        );
     }
 }

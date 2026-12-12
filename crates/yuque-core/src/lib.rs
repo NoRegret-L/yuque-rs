@@ -2,7 +2,7 @@
 pub mod auth;
 pub mod backup;
 mod http;
+pub mod lake;
 pub mod read;
 pub mod update;
 pub mod write;
-pub mod lake;

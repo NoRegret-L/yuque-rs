@@ -78,8 +78,8 @@ fn wrapped(fragment: &str) -> String {
 }
 
 fn parse(text: &str) -> io::Result<Document<'_>> {
-    let tree = Document::parse(text)
-        .map_err(|_| invalid("Unsupported or malformed Lake XML subset"))?;
+    let tree =
+        Document::parse(text).map_err(|_| invalid("Unsupported or malformed Lake XML subset"))?;
     if tree.root_element().range() != (0..text.len()) {
         return Err(invalid("Invalid Lake fragment boundary"));
     }
@@ -136,14 +136,19 @@ pub fn nodes(lake: &str) -> io::Result<Vec<Node>> {
 
 pub fn index_json(lake: &str) -> io::Result<Value> {
     let index = nodes(lake)?;
-    Ok(json!(index.iter().map(|node| json!({
-        "path": node.path,
-        "native_id": node.native_id,
-        "sha256": node.sha256,
-        "start": node.range.start,
-        "end": node.range.end,
-        "editable": node.editable
-    })).collect::<Vec<_>>()))
+    Ok(json!(
+        index
+            .iter()
+            .map(|node| json!({
+                "path": node.path,
+                "native_id": node.native_id,
+                "sha256": node.sha256,
+                "start": node.range.start,
+                "end": node.range.end,
+                "editable": node.editable
+            }))
+            .collect::<Vec<_>>()
+    ))
 }
 
 fn fields(value: &Value, expected: &[&str]) -> io::Result<()> {
@@ -157,7 +162,10 @@ fn fields(value: &Value, expected: &[&str]) -> io::Result<()> {
 }
 
 fn string(value: &Value) -> io::Result<String> {
-    value.as_str().map(str::to_owned).ok_or_else(|| invalid("Expected string"))
+    value
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| invalid("Expected string"))
 }
 
 fn target(value: &Value) -> io::Result<Target> {
@@ -183,33 +191,37 @@ fn target(value: &Value) -> io::Result<Target> {
 }
 
 pub(crate) fn operations(value: &Value) -> io::Result<Vec<Operation>> {
-    value.as_array().ok_or_else(|| invalid("Expected operation array"))?
-        .iter().map(|op| {
-            match op["op"].as_str() {
-                Some("replace" | "insert_before") => {
-                    fields(op, &["op", "target", "fragment"])?;
-                    let target = target(&op["target"])?;
-                    let fragment = string(&op["fragment"])?;
-                    if op["op"] == "replace" {
-                        Ok(Operation::Replace { target, fragment })
-                    } else {
-                        Ok(Operation::InsertBefore { target, fragment })
-                    }
+    value
+        .as_array()
+        .ok_or_else(|| invalid("Expected operation array"))?
+        .iter()
+        .map(|op| match op["op"].as_str() {
+            Some("replace" | "insert_before") => {
+                fields(op, &["op", "target", "fragment"])?;
+                let target = target(&op["target"])?;
+                let fragment = string(&op["fragment"])?;
+                if op["op"] == "replace" {
+                    Ok(Operation::Replace { target, fragment })
+                } else {
+                    Ok(Operation::InsertBefore { target, fragment })
                 }
-                Some("delete") => {
-                    fields(op, &["op", "target"])?;
-                    Ok(Operation::Delete { target: target(&op["target"])? })
-                }
-                Some("move_before") => {
-                    fields(op, &["op", "source", "target"])?;
-                    Ok(Operation::MoveBefore {
-                        source: target(&op["source"])?,
-                        target: target(&op["target"])?,
-                    })
-                }
-                _ => Err(invalid("Unsupported Lake operation")),
             }
-        }).collect()
+            Some("delete") => {
+                fields(op, &["op", "target"])?;
+                Ok(Operation::Delete {
+                    target: target(&op["target"])?,
+                })
+            }
+            Some("move_before") => {
+                fields(op, &["op", "source", "target"])?;
+                Ok(Operation::MoveBefore {
+                    source: target(&op["source"])?,
+                    target: target(&op["target"])?,
+                })
+            }
+            _ => Err(invalid("Unsupported Lake operation")),
+        })
+        .collect()
 }
 
 fn resolve<'a>(nodes: &'a [Node], target: &Target) -> io::Result<&'a Node> {

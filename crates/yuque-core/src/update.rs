@@ -113,7 +113,8 @@ fn state_dir() -> io::Result<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA");
     #[cfg(not(windows))]
     let base = std::env::var_os("HOME");
-    let base = base.map(PathBuf::from)
+    let base = base
+        .map(PathBuf::from)
         .filter(|path| path.is_absolute() && path.is_dir())
         .ok_or_else(|| invalid("Missing private user data directory"))?;
     let path = base.join(".yuque-rs");
@@ -155,7 +156,8 @@ fn document_lock(dir: &Path, doc: u64) -> io::Result<File> {
         options.mode(0o600);
     }
     let file = options.open(path)?;
-    file.try_lock().map_err(|_| invalid("Document is locked by another local operation"))?;
+    file.try_lock()
+        .map_err(|_| invalid("Document is locked by another local operation"))?;
     Ok(file)
 }
 
@@ -166,21 +168,30 @@ fn bound_edit(snapshot: &Value, book: u64, doc: u64, request: &Value) -> io::Res
             return Err(invalid("Stale or mismatched document revision"));
         }
     }
-    if snapshot["book_id"].as_u64() != Some(book)
-        || snapshot["doc_id"].as_u64() != Some(doc)
-    {
+    if snapshot["book_id"].as_u64() != Some(book) || snapshot["doc_id"].as_u64() != Some(doc) {
         return Err(invalid("Snapshot identity mismatch"));
     }
-    let body = current["lake"].as_str().ok_or_else(|| invalid("Missing Lake"))?;
-    let hash = request["body_sha256"].as_str().ok_or_else(|| invalid("Missing hash"))?;
+    let body = current["lake"]
+        .as_str()
+        .ok_or_else(|| invalid("Missing Lake"))?;
+    let hash = request["body_sha256"]
+        .as_str()
+        .ok_or_else(|| invalid("Missing hash"))?;
     lake::edit(body, hash, &lake::operations(&request["operations"])?)
 }
 
 fn edit_request(book: u64, doc: u64, reader: impl Read) -> io::Result<Value> {
     let request: Value = serde_json::from_str(&write::load_reader(reader)?)
         .map_err(|_| invalid("Expected Lake edit JSON"))?;
-    let expected = ["book_id", "doc_id", "draft_version", "body_sha256", "operations"];
-    if book == 0 || doc == 0
+    let expected = [
+        "book_id",
+        "doc_id",
+        "draft_version",
+        "body_sha256",
+        "operations",
+    ];
+    if book == 0
+        || doc == 0
         || !request.as_object().is_some_and(|object| {
             object.len() == expected.len() && expected.iter().all(|key| object.contains_key(*key))
         })
@@ -205,9 +216,14 @@ pub fn edit_from_reader(book: u64, doc: u64, reader: impl Read) -> io::Result<St
     let snapshot = backup::capture(&cookie, book, doc)?;
     let body = bound_edit(&snapshot, book, doc, &request)?;
     let version = plan(&snapshot)?;
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)
-        .map_err(io::Error::other)?.as_nanos();
-    let backup_path = dir.join(format!("backup-{book}-{doc}-{stamp}-{}.json", std::process::id()));
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    let backup_path = dir.join(format!(
+        "backup-{book}-{doc}-{stamp}-{}.json",
+        std::process::id()
+    ));
     let mut remote = RemoteUpdate {
         cookie: &cookie,
         book,

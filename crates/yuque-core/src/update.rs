@@ -248,7 +248,9 @@ fn expected_revision(
     if current["draft_version"].as_u64() != Some(version)
         || current["body_sha256"].as_str() != Some(hash)
     {
-        return Err(invalid("Stale document revision; prepare again before retrying"));
+        return Err(invalid(
+            "Stale document revision; prepare again before retrying",
+        ));
     }
     Ok(())
 }
@@ -284,7 +286,8 @@ pub fn restore_from_path(
     expected_version: u64,
     expected_hash: &str,
 ) -> io::Result<String> {
-    if book == 0 || doc == 0
+    if book == 0
+        || doc == 0
         || expected_hash.len() != 64
         || !expected_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
@@ -293,11 +296,14 @@ pub fn restore_from_path(
     let dir = state_dir()?;
     let _lock = document_lock(&dir, book, doc)?;
     let metadata = fs::symlink_metadata(path)?;
-    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 64 * 1024 * 1024 {
-        return Err(invalid("Backup must be a regular file no larger than 64 MiB"));
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 64 * 1024 * 1024
+    {
+        return Err(invalid(
+            "Backup must be a regular file no larger than 64 MiB",
+        ));
     }
-    let saved: Value = serde_json::from_slice(&fs::read(path)?)
-        .map_err(|_| invalid("Invalid backup JSON"))?;
+    let saved: Value =
+        serde_json::from_slice(&fs::read(path)?).map_err(|_| invalid("Invalid backup JSON"))?;
     let body = restore_body(&saved, book, doc)?;
     let cookie = auth::stored_cookie()?;
     let current = backup::capture(&cookie, book, doc)?;
@@ -327,7 +333,8 @@ pub fn restore_from_path(
         "restored":true,
         "verified":true,
         "pre_restore_backup":backup_path
-    }).to_string())
+    })
+    .to_string())
 }
 
 pub fn update(
@@ -638,10 +645,7 @@ mod tests {
         assert_eq!(result["doc_id"], 7);
         assert_eq!(result["draft_version"], 3);
         assert_eq!(result["lake"], body);
-        assert_eq!(
-            result["body_sha256"],
-            lake::digest(body)
-        );
+        assert_eq!(result["body_sha256"], lake::digest(body));
         snapshot["edit"]["body_draft_asl"] = json!("changed");
         assert!(prepared(&snapshot, 2, 7).is_err());
     }
@@ -675,7 +679,6 @@ mod tests {
         }
         assert!(edit_request(2, 8, request.to_string().as_bytes()).is_err());
     }
-
 
     #[test]
     fn restore_requires_matching_identity_and_consistent_snapshot() {
@@ -713,13 +716,21 @@ mod tests {
 
     #[test]
     fn document_lock_is_exclusive_across_processes() {
-        use std::{process::Command, thread, time::{Duration, Instant}};
+        use std::{
+            process::Command,
+            thread,
+            time::{Duration, Instant},
+        };
         let dir = std::env::temp_dir().join(format!("yuque-lock-{}-{}", std::process::id(), 7));
         fs::create_dir_all(&dir).unwrap();
         let ready = dir.join("ready");
         let release = dir.join("release");
         let mut child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "update::tests::lock_child_process_holds_document_lock", "--nocapture"])
+            .args([
+                "--exact",
+                "update::tests::lock_child_process_holds_document_lock",
+                "--nocapture",
+            ])
             .env("YUQUE_LOCK_TEST_DIR", &dir)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -729,7 +740,10 @@ mod tests {
         while !ready.exists() && Instant::now() < deadline && child.try_wait().unwrap().is_none() {
             thread::sleep(Duration::from_millis(10));
         }
-        assert!(ready.exists(), "child process did not acquire document lock");
+        assert!(
+            ready.exists(),
+            "child process did not acquire document lock"
+        );
         assert!(document_lock(&dir, 2, 7).is_err());
         fs::write(&release, b"release").unwrap();
         assert!(child.wait().unwrap().success());
@@ -749,7 +763,10 @@ mod tests {
         while !dir.join("release").exists() && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(dir.join("release").exists(), "parent did not release lock test");
+        assert!(
+            dir.join("release").exists(),
+            "parent did not release lock test"
+        );
     }
 
     #[test]

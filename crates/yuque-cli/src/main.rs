@@ -22,13 +22,34 @@ fn main() -> ExitCode {
                 }
             };
         }
-        ["doc", "restore", book, doc, "--from", path, "--expect-version", version, "--expect-sha256", hash, "--apply", "--json"] => {
+        [
+            "doc",
+            "restore",
+            book,
+            doc,
+            "--from",
+            path,
+            "--expect-version",
+            version,
+            "--expect-sha256",
+            hash,
+            "--apply",
+            "--json",
+        ] => {
             let (Some(book), Some(doc), Some(version)) = (
-                positive_id(book), positive_id(doc), version.parse::<u64>().ok()
+                positive_id(book),
+                positive_id(doc),
+                version.parse::<u64>().ok(),
             ) else {
                 return invalid_id();
             };
-            return run_result(update::restore_from_path(book, doc, Path::new(path), version, hash));
+            return run_result(update::restore_from_path(
+                book,
+                doc,
+                Path::new(path),
+                version,
+                hash,
+            ));
         }
         ["doc", "edit", book, doc, "--stdin", "--apply", "--json"] => {
             let (Some(book), Some(doc)) = (positive_id(book), positive_id(doc)) else {

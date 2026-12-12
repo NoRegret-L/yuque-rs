@@ -168,7 +168,6 @@ fn enabled_write_route_checks_stdin_before_network() {
     assert!(result["structuredContent"]["exit_code"].is_null());
 }
 
-
 #[test]
 fn lake_edit_route_is_guarded_and_checks_document_identity_before_network() {
     let command = ["doc", "edit", "2", "7", "--stdin", "--apply", "--json"];
@@ -178,23 +177,32 @@ fn lake_edit_route_is_guarded_and_checks_document_identity_before_network() {
         "draft_version":1,
         "body_sha256":"0000000000000000000000000000000000000000000000000000000000000000",
         "operations":[{"op":"delete","target":{"id":"node-1"}}]
-    }).to_string();
+    })
+    .to_string();
 
     let mut disabled = Server::start(false);
     disabled.initialize();
-    let result = disabled.call(3, "yuque_write", json!({
-        "command":command,
-        "body":request
-    }));
+    let result = disabled.call(
+        3,
+        "yuque_write",
+        json!({
+            "command":command,
+            "body":request
+        }),
+    );
     rejected(&result);
     assert!(result["structuredContent"]["exit_code"].is_null());
 
     let mut enabled = Server::start(true);
     enabled.initialize();
-    let result = enabled.call(3, "yuque_write", json!({
-        "command":command,
-        "body":request
-    }));
+    let result = enabled.call(
+        3,
+        "yuque_write",
+        json!({
+            "command":command,
+            "body":request
+        }),
+    );
     rejected(&result);
     assert_eq!(result["structuredContent"]["exit_code"], 2);
 }

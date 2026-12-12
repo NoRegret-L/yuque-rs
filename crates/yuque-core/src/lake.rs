@@ -1,6 +1,7 @@
 //! Conservative, byte-preserving edits for the XML-compatible Lake subset.
 //! Parsing never serializes the document. All coordinates refer to its original bytes.
 use roxmltree::Document;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{io, ops::Range};
 
@@ -77,7 +78,12 @@ fn wrapped(fragment: &str) -> String {
 }
 
 fn parse(text: &str) -> io::Result<Document<'_>> {
-    Document::parse(text).map_err(|_| invalid("Unsupported or malformed Lake XML subset"))
+    let tree = Document::parse(text)
+        .map_err(|_| invalid("Unsupported or malformed Lake XML subset"))?;
+    if tree.root_element().range() != (0..text.len()) {
+        return Err(invalid("Invalid Lake fragment boundary"));
+    }
+    Ok(tree)
 }
 
 pub fn nodes(lake: &str) -> io::Result<Vec<Node>> {
@@ -126,6 +132,84 @@ pub fn nodes(lake: &str) -> io::Result<Vec<Node>> {
         return Err(invalid("No Lake elements"));
     }
     Ok(result)
+}
+
+pub fn index_json(lake: &str) -> io::Result<Value> {
+    let index = nodes(lake)?;
+    Ok(json!(index.iter().map(|node| json!({
+        "path": node.path,
+        "native_id": node.native_id,
+        "sha256": node.sha256,
+        "start": node.range.start,
+        "end": node.range.end,
+        "editable": node.editable
+    })).collect::<Vec<_>>()))
+}
+
+fn fields(value: &Value, expected: &[&str]) -> io::Result<()> {
+    if value.as_object().is_some_and(|object| {
+        object.len() == expected.len() && expected.iter().all(|key| object.contains_key(*key))
+    }) {
+        Ok(())
+    } else {
+        Err(invalid("Unexpected Lake edit fields"))
+    }
+}
+
+fn string(value: &Value) -> io::Result<String> {
+    value.as_str().map(str::to_owned).ok_or_else(|| invalid("Expected string"))
+}
+
+fn target(value: &Value) -> io::Result<Target> {
+    if value.get("id").is_some() {
+        fields(value, &["id"])?;
+        return Ok(Target::Id(string(&value["id"])?));
+    }
+    fields(value, &["path", "sha256"])?;
+    let path = value["path"]
+        .as_array()
+        .ok_or_else(|| invalid("Expected node path"))?
+        .iter()
+        .map(|part| {
+            part.as_u64()
+                .and_then(|number| usize::try_from(number).ok())
+                .ok_or_else(|| invalid("Invalid node path"))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    Ok(Target::Path {
+        path,
+        sha256: string(&value["sha256"])?,
+    })
+}
+
+pub(crate) fn operations(value: &Value) -> io::Result<Vec<Operation>> {
+    value.as_array().ok_or_else(|| invalid("Expected operation array"))?
+        .iter().map(|op| {
+            match op["op"].as_str() {
+                Some("replace" | "insert_before") => {
+                    fields(op, &["op", "target", "fragment"])?;
+                    let target = target(&op["target"])?;
+                    let fragment = string(&op["fragment"])?;
+                    if op["op"] == "replace" {
+                        Ok(Operation::Replace { target, fragment })
+                    } else {
+                        Ok(Operation::InsertBefore { target, fragment })
+                    }
+                }
+                Some("delete") => {
+                    fields(op, &["op", "target"])?;
+                    Ok(Operation::Delete { target: target(&op["target"])? })
+                }
+                Some("move_before") => {
+                    fields(op, &["op", "source", "target"])?;
+                    Ok(Operation::MoveBefore {
+                        source: target(&op["source"])?,
+                        target: target(&op["target"])?,
+                    })
+                }
+                _ => Err(invalid("Unsupported Lake operation")),
+            }
+        }).collect()
 }
 
 fn resolve<'a>(nodes: &'a [Node], target: &Target) -> io::Result<&'a Node> {
@@ -234,6 +318,9 @@ pub fn edit(lake: &str, expected_sha256: &str, operations: &[Operation]) -> io::
         cursor = patch.range.end;
     }
     result.push_str(&lake[cursor..]);
+    if result.len() > crate::write::MAX_BODY_BYTES as usize {
+        return Err(invalid("Edited Lake exceeds size limit"));
+    }
     let after = nodes(&result)?;
     // Reject newly introduced duplicate IDs. Existing ambiguous IDs are not
     // editable by ID, but unrelated protected bytes may still be preserved.

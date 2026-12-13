@@ -16,10 +16,7 @@ fn read_call(reader: impl Read) -> io::Result<Call> {
     let mut bytes = Vec::new();
     reader.take(MAX_INPUT_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_INPUT_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            INPUT_TOO_LARGE,
-        ));
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, INPUT_TOO_LARGE));
     }
     serde_json::from_slice(&bytes)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Invalid machine request JSON"))

@@ -260,17 +260,29 @@ fn machine_and_mcp_reject_every_invalid_parameterized_operation_identically() {
         ("get_toc", json!({"book_id":0})),
         ("list_documents", json!({"book_id":0,"check_catalog":true})),
         ("search_documents", json!({"query":"is:public"})),
-        ("get_document", json!({"book_id":1,"doc_id":0,"markdown":true})),
+        (
+            "get_document",
+            json!({"book_id":1,"doc_id":0,"markdown":true}),
+        ),
         ("prepare_document", json!({"book_id":0,"doc_id":1})),
-        ("create_document", json!({"book_id":1,"title":"Example","markdown":""})),
-        ("edit_document", json!({
-            "book_id":1,"doc_id":2,"draft_version":0,"body_sha256":"invalid",
-            "operations":[{"op":"delete","target":{"id":"a"}}]
-        })),
-        ("restore_document", json!({
-            "book_id":2,"doc_id":7,"backup_id":"../outside.json",
-            "draft_version":3,"body_sha256":"a".repeat(64)
-        })),
+        (
+            "create_document",
+            json!({"book_id":1,"title":"Example","markdown":""}),
+        ),
+        (
+            "edit_document",
+            json!({
+                "book_id":1,"doc_id":2,"draft_version":0,"body_sha256":"invalid",
+                "operations":[{"op":"delete","target":{"id":"a"}}]
+            }),
+        ),
+        (
+            "restore_document",
+            json!({
+                "book_id":2,"doc_id":7,"backup_id":"../outside.json",
+                "draft_version":3,"body_sha256":"a".repeat(64)
+            }),
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -294,11 +306,7 @@ fn machine_and_mcp_reject_every_invalid_parameterized_operation_identically() {
         assert!(output.stderr.is_empty());
         let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(expected["state"], "rejected");
-        let actual = server.call(
-            index as u64 + 3,
-            &format!("yuque_{operation}"),
-            arguments,
-        );
+        let actual = server.call(index as u64 + 3, &format!("yuque_{operation}"), arguments);
         rejected(&actual);
         assert_eq!(actual["structuredContent"], expected, "{operation}");
     }

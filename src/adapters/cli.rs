@@ -1,7 +1,7 @@
-use std::{io, path::Path, process::ExitCode};
-use yuque_rs::core::auth::{self, Session};
 use super::machine;
+use std::{io, path::Path, process::ExitCode};
 use yuque_rs::contract::{GetDocument, ListDocuments, RestoreRequest, Search, SearchScope};
+use yuque_rs::core::auth::{self, Session};
 use yuque_rs::core::read::{self, Query};
 use yuque_rs::core::{Core, backup, update, write};
 
@@ -13,7 +13,7 @@ pub(super) fn run(args: &[&str]) -> ExitCode {
         ["call", "--stdin", "--json"] | ["call", "--stdin", "--apply", "--json"] => {
             return machine::run(&core, args.len() == 4);
         }
-        ["schema", "--json"] => println!("{}", schemars::schema_for!(yuque_rs::contract::Call)),
+        ["schema", "--json"] => println!("{}", schemars::schema_for!(yuque_rs::contract::Call).as_value()),
         [] | ["help" | "-h" | "--help"] => println!("{HELP}"),
         ["-V" | "--version"] => println!("yuque {}", env!("CARGO_PKG_VERSION")),
         [

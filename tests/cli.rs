@@ -196,7 +196,7 @@ fn machine_contract_rejects_invalid_requests_and_unapproved_writes() {
     for (request, message) in [
         (
             json!({"operation":"get_book","arguments":{"book_id":0}}),
-            "Expected positive resource ID",
+            "Expected positive numeric resource IDs",
         ),
         (
             json!({"operation":"create_document","arguments":{"book_id":1,"title":"Example","markdown":"text"}}),

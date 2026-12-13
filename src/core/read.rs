@@ -3,8 +3,8 @@ use super::{
     auth::{self, Session},
     ports::Route,
 };
-use reqwest::StatusCode;
 use crate::contract::{GetDocument, ListDocuments, Search, SearchScope};
+use reqwest::StatusCode;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, io};
 

@@ -104,7 +104,12 @@ pub enum Operation {
 
 /// One semantic request on stdin. Writes additionally require CLI --apply.
 #[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(tag = "operation", content = "arguments", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(
+    tag = "operation",
+    content = "arguments",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 pub enum Call {
     GetUser,
     AuthStatus,

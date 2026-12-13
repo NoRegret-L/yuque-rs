@@ -1,7 +1,7 @@
 //! Conservative, byte-preserving edits for the XML-compatible Lake subset.
 //! Parsing never serializes the document. All coordinates refer to its original bytes.
-use roxmltree::Document;
 use crate::contract::{Operation, Target};
+use roxmltree::Document;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{io, ops::Range};

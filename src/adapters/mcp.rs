@@ -10,8 +10,8 @@ use std::{
     thread,
 };
 use yuque_rs::contract::{
-    Book, Call, Create, Document, EditRequest, GetDocument, ListDocuments, Response, RestoreRequest,
-    Search,
+    Book, Call, Create, Document, EditRequest, GetDocument, ListDocuments, Response,
+    RestoreRequest, Search,
 };
 
 #[derive(Clone)]

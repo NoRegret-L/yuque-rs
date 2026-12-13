@@ -223,3 +223,16 @@ fn cli_and_mcp_reject_invalid_search_consistently() {
         result["structuredContent"]["message"].as_str().unwrap()
     );
 }
+
+#[test]
+fn managed_restore_rejects_paths_and_disabled_writes() {
+    let request = json!({
+        "book_id": 2, "doc_id": 7, "backup_id": "../outside.json",
+        "draft_version": 3, "body_sha256": "a".repeat(64)
+    });
+    for allow_write in [false, true] {
+        let mut server = Server::start(allow_write);
+        server.initialize();
+        rejected(&server.call(3, "yuque_restore_document", request.clone()));
+    }
+}

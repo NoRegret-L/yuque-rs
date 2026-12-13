@@ -254,14 +254,8 @@ pub fn apply_edit(request: EditRequest) -> io::Result<Value> {
     let snapshot = backup::capture(&cookie, book, doc)?;
     let body = bound_edit(&snapshot, book, doc, &request)?;
     let version = plan(&snapshot)?;
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(io::Error::other)?
-        .as_nanos();
-    let backup_path = dir.join(format!(
-        "backup-{book}-{doc}-{stamp}-{}.json",
-        std::process::id()
-    ));
+    let backup_id = new_backup_id(book, doc)?;
+    let backup_path = dir.join(&backup_id);
     let mut remote = RemoteUpdate {
         cookie: &cookie,
         book,
@@ -269,7 +263,15 @@ pub fn apply_edit(request: EditRequest) -> io::Result<Value> {
         backup_path: &backup_path,
     };
     apply_update(&mut remote, &snapshot, &body, doc, version)?;
-    Ok(json!({"book_id":book,"doc_id":doc,"verified":true,"backup":backup_path}))
+    Ok(json!({"book_id":book,"doc_id":doc,"verified":true,"backup":backup_path,"backup_id":backup_id}))
+}
+
+fn new_backup_id(book: u64, doc: u64) -> io::Result<String> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    Ok(format!("backup-{book}-{doc}-{stamp}-{}.json", std::process::id()))
 }
 
 fn expected_revision(
@@ -279,13 +281,12 @@ fn expected_revision(
     version: u64,
     hash: &str,
 ) -> io::Result<()> {
-    let current = prepared(snapshot, book, doc)?;
-    if current["draft_version"].as_u64() != Some(version)
-        || current["body_sha256"].as_str() != Some(hash)
+    if snapshot["book_id"].as_u64() != Some(book)
+        || snapshot["doc_id"].as_u64() != Some(doc)
+        || plan(snapshot)? != version
+        || !snapshot["edit"]["body_asl"].as_str().is_some_and(|body| lake::digest(body) == hash)
     {
-        return Err(invalid(
-            "Stale document revision; prepare again before retrying",
-        ));
+        return Err(invalid("Stale document revision; prepare again before retrying"));
     }
     Ok(())
 }
@@ -294,51 +295,99 @@ fn restore_body(snapshot: &Value, book: u64, doc: u64) -> io::Result<&str> {
     if snapshot["schema_version"].as_u64() != Some(1)
         || snapshot["book_id"].as_u64() != Some(book)
         || snapshot["doc_id"].as_u64() != Some(doc)
+        || snapshot["published"]["id"].as_u64() != Some(doc)
+        || snapshot["edit"]["id"].as_u64() != Some(doc)
+        || snapshot["published"]["format"] != "lake"
     {
         return Err(invalid("Backup identity or schema mismatch"));
     }
     plan(snapshot)?;
-    let edit = &snapshot["edit"];
-    if edit["format"] != "lake" {
-        return Err(invalid("Backup is not a Lake document"));
-    }
-    let body = edit["body_asl"]
+    let body = snapshot["edit"]["body_asl"]
         .as_str()
-        .filter(|body| !body.is_empty())
         .ok_or_else(|| invalid("Backup has no Lake body"))?;
-    if edit["body_draft_asl"].as_str() != Some(body) {
-        return Err(invalid("Backup contains divergent draft content"));
+    if body.len() as u64 > write::MAX_BODY_BYTES {
+        return Err(invalid("Backup Lake body exceeds size limit"));
     }
     validate_body(body)?;
     Ok(body)
 }
 
-/// Restore a previously created snapshot, guarded by the caller's current revision.
+const MAX_BACKUP_BYTES: u64 = 64 * 1024 * 1024;
+
+fn read_backup(path: &Path) -> io::Result<Value> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_file() || metadata.len() > MAX_BACKUP_BYTES {
+        return Err(invalid("Backup must be a regular file no larger than 64 MiB"));
+    }
+    let file = File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(invalid("Backup must be a regular file"));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BACKUP_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BACKUP_BYTES {
+        return Err(invalid("Backup exceeds size limit"));
+    }
+    serde_json::from_slice(&bytes).map_err(|_| invalid("Invalid backup JSON"))
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreRequest {
+    pub book_id: u64,
+    pub doc_id: u64,
+    /// Managed backup ID returned by edit or restore; never a filesystem path.
+    pub backup_id: String,
+    /// Current revision from a fresh prepare result.
+    pub draft_version: u64,
+    pub body_sha256: String,
+}
+
+fn validate_restore_revision(book: u64, doc: u64, hash: &str) -> io::Result<()> {
+    if book == 0 || doc == 0 || hash.len() != 64
+        || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(invalid("Invalid restore identity or revision"));
+    }
+    Ok(())
+}
+
+fn managed_backup_name(book: u64, doc: u64, id: &str) -> io::Result<&str> {
+    let prefix = format!("backup-{book}-{doc}-");
+    let suffix = id.strip_prefix(&prefix)
+        .and_then(|value| value.strip_suffix(".json"))
+        .ok_or_else(|| invalid("Invalid managed backup ID"))?;
+    let (stamp, pid) = suffix.split_once('-')
+        .ok_or_else(|| invalid("Invalid managed backup ID"))?;
+    if stamp.is_empty() || pid.is_empty()
+        || !stamp.bytes().all(|byte| byte.is_ascii_digit())
+        || !pid.bytes().all(|byte| byte.is_ascii_digit())
+        || stamp.parse::<u128>().is_err() || pid.parse::<u32>().is_err()
+    {
+        return Err(invalid("Invalid managed backup ID"));
+    }
+    Ok(id)
+}
+
+pub fn restore_managed(request: RestoreRequest) -> io::Result<Value> {
+    validate_restore_revision(request.book_id, request.doc_id, &request.body_sha256)?;
+    let name = managed_backup_name(request.book_id, request.doc_id, &request.backup_id)?;
+    let path = state_dir()?.join(name);
+    restore_from_path(request.book_id, request.doc_id, &path, request.draft_version, &request.body_sha256)
+}
+
+/// Restore a checked snapshot. Only the local CLI may supply an explicit path.
 pub fn restore_from_path(
     book: u64,
     doc: u64,
     path: &Path,
     expected_version: u64,
     expected_hash: &str,
-) -> io::Result<String> {
-    if book == 0
-        || doc == 0
-        || expected_hash.len() != 64
-        || !expected_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
-        return Err(invalid("Invalid restore identity or revision"));
-    }
+) -> io::Result<Value> {
+    validate_restore_revision(book, doc, expected_hash)?;
     let dir = state_dir()?;
     let _lock = document_lock(&dir, book, doc)?;
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 64 * 1024 * 1024
-    {
-        return Err(invalid(
-            "Backup must be a regular file no larger than 64 MiB",
-        ));
-    }
-    let saved: Value =
-        serde_json::from_slice(&fs::read(path)?).map_err(|_| invalid("Invalid backup JSON"))?;
+    let saved = read_backup(path)?;
     let body = restore_body(&saved, book, doc)?;
     let cookie = auth::stored_cookie()?;
     let current = backup::capture(&cookie, book, doc)?;
@@ -346,15 +395,12 @@ pub fn restore_from_path(
     if current["edit"]["title"] != saved["edit"]["title"] {
         return Err(invalid("Backup title differs from current document"));
     }
+    if current["edit"]["body_asl"].as_str() == Some(body) {
+        return Err(invalid("No content change"));
+    }
     let version = plan(&current)?;
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(io::Error::other)?
-        .as_nanos();
-    let backup_path = dir.join(format!(
-        "backup-before-restore-{book}-{doc}-{stamp}-{}.json",
-        std::process::id()
-    ));
+    let backup_id = new_backup_id(book, doc)?;
+    let backup_path = dir.join(&backup_id);
     let mut remote = RemoteUpdate {
         cookie: &cookie,
         book,
@@ -367,9 +413,9 @@ pub fn restore_from_path(
         "doc_id":doc,
         "restored":true,
         "verified":true,
-        "pre_restore_backup":backup_path
-    })
-    .to_string())
+        "pre_restore_backup":backup_path,
+        "backup_id":backup_id
+    }))
 }
 
 pub fn update(
@@ -734,13 +780,16 @@ mod tests {
         let body = "<!doctype lake><p>old</p>";
         let snapshot = json!({
             "schema_version":1,"book_id":2,"doc_id":7,
-            "published":{"title":"Example","format":"lake","content":body},
-            "edit":{"title":"Example","format":"lake","draft_version":3,
+            "published":{"id":7,"title":"Example","format":"lake","content":body},
+            "edit":{"id":7,"title":"Example","format":"lake","draft_version":3,
                 "body_asl":body,"body_draft_asl":body}
         });
         assert_eq!(restore_body(&snapshot, 2, 7).unwrap(), body);
         assert!(restore_body(&snapshot, 3, 7).is_err());
         assert!(restore_body(&snapshot, 2, 8).is_err());
+        let mut wrong_id = snapshot.clone();
+        wrong_id["edit"]["id"] = json!(8);
+        assert!(restore_body(&wrong_id, 2, 7).is_err());
         let mut divergent = snapshot.clone();
         divergent["edit"]["body_draft_asl"] = json!("different");
         assert!(restore_body(&divergent, 2, 7).is_err());
@@ -753,6 +802,7 @@ mod tests {
     fn restore_requires_exact_current_revision() {
         let body = "<!doctype lake><p>current</p>";
         let snapshot = json!({
+            "book_id":2,"doc_id":7,
             "published":{"title":"Example","format":"lake","content":body},
             "edit":{"title":"Example","format":"lake","draft_version":4,
                 "body_asl":body,"body_draft_asl":body}
@@ -761,6 +811,14 @@ mod tests {
         assert!(expected_revision(&snapshot, 2, 7, 4, &hash).is_ok());
         assert!(expected_revision(&snapshot, 2, 7, 3, &hash).is_err());
         assert!(expected_revision(&snapshot, 2, 7, 4, "stale").is_err());
+    }
+
+    #[test]
+    fn managed_backup_ids_are_document_bound_and_never_paths() {
+        assert!(managed_backup_name(2, 7, "backup-2-7-123-456.json").is_ok());
+        for id in ["../backup-2-7-123-456.json", "backup-2-8-123-456.json", "backup-2-7-../x.json", "backup-2-7-123-456.json/other", "backup-2-7-123-456.json:stream", "backup-2-7-123-456-789.json"] {
+            assert!(managed_backup_name(2, 7, id).is_err(), "{id}");
+        }
     }
 
     #[test]

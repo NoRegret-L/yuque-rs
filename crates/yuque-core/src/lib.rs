@@ -20,4 +20,5 @@ pub const PUBLIC_TOOLS: &[(&str, &str)] = &[
     ("yuque_prepare_document", "doc prepare"),
     ("yuque_create_document", "doc create"),
     ("yuque_edit_document", "doc edit"),
+    ("yuque_restore_document", "doc restore"),
 ];

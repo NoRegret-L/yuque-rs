@@ -140,6 +140,14 @@ impl Yuque {
     ) -> CallToolResult {
         execute(true, self.allow_write, move || update::apply_edit(args)).await
     }
+
+    #[tool(description = "Restore a managed backup using its backup_id and a fresh current revision from yuque_prepare_document. Requires explicit human approval. Never pass a filesystem path or retry uncertain writes automatically.")]
+    async fn yuque_restore_document(
+        &self,
+        Parameters(args): Parameters<update::RestoreRequest>,
+    ) -> CallToolResult {
+        execute(true, self.allow_write, move || update::restore_managed(args)).await
+    }
 }
 
 #[tool_handler(

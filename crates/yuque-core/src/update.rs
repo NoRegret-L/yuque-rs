@@ -263,7 +263,9 @@ pub fn apply_edit(request: EditRequest) -> io::Result<Value> {
         backup_path: &backup_path,
     };
     apply_update(&mut remote, &snapshot, &body, doc, version)?;
-    Ok(json!({"book_id":book,"doc_id":doc,"verified":true,"backup":backup_path,"backup_id":backup_id}))
+    Ok(
+        json!({"book_id":book,"doc_id":doc,"verified":true,"backup":backup_path,"backup_id":backup_id}),
+    )
 }
 
 fn new_backup_id(book: u64, doc: u64) -> io::Result<String> {
@@ -271,7 +273,10 @@ fn new_backup_id(book: u64, doc: u64) -> io::Result<String> {
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_nanos();
-    Ok(format!("backup-{book}-{doc}-{stamp}-{}.json", std::process::id()))
+    Ok(format!(
+        "backup-{book}-{doc}-{stamp}-{}.json",
+        std::process::id()
+    ))
 }
 
 fn expected_revision(
@@ -284,9 +289,13 @@ fn expected_revision(
     if snapshot["book_id"].as_u64() != Some(book)
         || snapshot["doc_id"].as_u64() != Some(doc)
         || plan(snapshot)? != version
-        || !snapshot["edit"]["body_asl"].as_str().is_some_and(|body| lake::digest(body) == hash)
+        || !snapshot["edit"]["body_asl"]
+            .as_str()
+            .is_some_and(|body| lake::digest(body) == hash)
     {
-        return Err(invalid("Stale document revision; prepare again before retrying"));
+        return Err(invalid(
+            "Stale document revision; prepare again before retrying",
+        ));
     }
     Ok(())
 }
@@ -317,7 +326,9 @@ const MAX_BACKUP_BYTES: u64 = 64 * 1024 * 1024;
 fn read_backup(path: &Path) -> io::Result<Value> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_file() || metadata.len() > MAX_BACKUP_BYTES {
-        return Err(invalid("Backup must be a regular file no larger than 64 MiB"));
+        return Err(invalid(
+            "Backup must be a regular file no larger than 64 MiB",
+        ));
     }
     let file = File::open(path)?;
     if !file.metadata()?.is_file() {
@@ -344,7 +355,9 @@ pub struct RestoreRequest {
 }
 
 fn validate_restore_revision(book: u64, doc: u64, hash: &str) -> io::Result<()> {
-    if book == 0 || doc == 0 || hash.len() != 64
+    if book == 0
+        || doc == 0
+        || hash.len() != 64
         || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
         return Err(invalid("Invalid restore identity or revision"));
@@ -354,15 +367,19 @@ fn validate_restore_revision(book: u64, doc: u64, hash: &str) -> io::Result<()> 
 
 fn managed_backup_name(book: u64, doc: u64, id: &str) -> io::Result<&str> {
     let prefix = format!("backup-{book}-{doc}-");
-    let suffix = id.strip_prefix(&prefix)
+    let suffix = id
+        .strip_prefix(&prefix)
         .and_then(|value| value.strip_suffix(".json"))
         .ok_or_else(|| invalid("Invalid managed backup ID"))?;
-    let (stamp, pid) = suffix.split_once('-')
+    let (stamp, pid) = suffix
+        .split_once('-')
         .ok_or_else(|| invalid("Invalid managed backup ID"))?;
-    if stamp.is_empty() || pid.is_empty()
+    if stamp.is_empty()
+        || pid.is_empty()
         || !stamp.bytes().all(|byte| byte.is_ascii_digit())
         || !pid.bytes().all(|byte| byte.is_ascii_digit())
-        || stamp.parse::<u128>().is_err() || pid.parse::<u32>().is_err()
+        || stamp.parse::<u128>().is_err()
+        || pid.parse::<u32>().is_err()
     {
         return Err(invalid("Invalid managed backup ID"));
     }
@@ -373,7 +390,13 @@ pub fn restore_managed(request: RestoreRequest) -> io::Result<Value> {
     validate_restore_revision(request.book_id, request.doc_id, &request.body_sha256)?;
     let name = managed_backup_name(request.book_id, request.doc_id, &request.backup_id)?;
     let path = state_dir()?.join(name);
-    restore_from_path(request.book_id, request.doc_id, &path, request.draft_version, &request.body_sha256)
+    restore_from_path(
+        request.book_id,
+        request.doc_id,
+        &path,
+        request.draft_version,
+        &request.body_sha256,
+    )
 }
 
 /// Restore a checked snapshot. Only the local CLI may supply an explicit path.
@@ -816,7 +839,14 @@ mod tests {
     #[test]
     fn managed_backup_ids_are_document_bound_and_never_paths() {
         assert!(managed_backup_name(2, 7, "backup-2-7-123-456.json").is_ok());
-        for id in ["../backup-2-7-123-456.json", "backup-2-8-123-456.json", "backup-2-7-../x.json", "backup-2-7-123-456.json/other", "backup-2-7-123-456.json:stream", "backup-2-7-123-456-789.json"] {
+        for id in [
+            "../backup-2-7-123-456.json",
+            "backup-2-8-123-456.json",
+            "backup-2-7-../x.json",
+            "backup-2-7-123-456.json/other",
+            "backup-2-7-123-456.json:stream",
+            "backup-2-7-123-456-789.json",
+        ] {
             assert!(managed_backup_name(2, 7, id).is_err(), "{id}");
         }
     }

@@ -22,8 +22,23 @@ fn main() -> ExitCode {
                 }
             };
         }
-        ["doc", "restore", book, doc, "--backup-id", id, "--expect-version", version, "--expect-sha256", hash, "--apply", "--json"] => {
-            let (Some(book), Some(doc), Ok(version)) = (positive_id(book), positive_id(doc), version.parse::<u64>()) else {
+        [
+            "doc",
+            "restore",
+            book,
+            doc,
+            "--backup-id",
+            id,
+            "--expect-version",
+            version,
+            "--expect-sha256",
+            hash,
+            "--apply",
+            "--json",
+        ] => {
+            let (Some(book), Some(doc), Ok(version)) =
+                (positive_id(book), positive_id(doc), version.parse::<u64>())
+            else {
                 return invalid_id();
             };
             return run_result(update::restore_managed(update::RestoreRequest {

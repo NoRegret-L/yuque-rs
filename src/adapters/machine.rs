@@ -4,7 +4,7 @@ use std::{
     process::ExitCode,
 };
 use yuque_rs::{
-    contract::{Call, MAX_INPUT_BYTES, Response},
+    contract::{Call, INPUT_TOO_LARGE, MAX_INPUT_BYTES, Response},
     core::{
         Core, auth,
         read::{self, Query},
@@ -18,7 +18,7 @@ fn read_call(reader: impl Read) -> io::Result<Call> {
     if bytes.len() as u64 > MAX_INPUT_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Machine request exceeds size limit",
+            INPUT_TOO_LARGE,
         ));
     }
     serde_json::from_slice(&bytes)

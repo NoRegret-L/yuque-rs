@@ -97,31 +97,32 @@ impl Server {
         }));
         let result = self.request(2, "tools/list", json!({}));
         let tools = result["tools"].as_array().unwrap();
-        let capabilities = &[
-            ("yuque_get_user", "user me --json"),
-            ("yuque_auth_status", "auth status --json"),
-            ("yuque_list_books", "book list --json"),
-            ("yuque_get_book", "book get"),
-            ("yuque_get_toc", "book toc"),
-            ("yuque_list_documents", "doc list"),
-            ("yuque_search_documents", "search"),
-            ("yuque_get_document", "doc get"),
-            ("yuque_prepare_document", "doc prepare"),
-            ("yuque_create_document", "doc create"),
-            ("yuque_edit_document", "doc edit"),
-            ("yuque_restore_document", "doc restore"),
-        ];
-        assert_eq!(tools.len(), capabilities.len());
-        let help = Command::new(env!("CARGO_BIN_EXE_yuque"))
-            .arg("--help")
+        let schema = Command::new(env!("CARGO_BIN_EXE_yuque"))
+            .args(["schema", "--json"])
             .output()
             .unwrap();
-        assert!(help.status.success());
-        let help = String::from_utf8(help.stdout).unwrap();
-        for &(name, cli) in capabilities {
-            assert!(help.contains(cli), "Missing CLI capability: {cli}");
-            assert!(tools.iter().any(|tool| tool["name"] == name));
-        }
+        assert!(schema.status.success());
+        let schema: Value = serde_json::from_slice(&schema.stdout).unwrap();
+        let operations: std::collections::BTreeSet<_> = schema["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|variant| {
+                format!(
+                    "yuque_{}",
+                    variant["properties"]["operation"]["const"]
+                        .as_str()
+                        .or_else(|| variant["properties"]["operation"]["enum"][0].as_str())
+                        .unwrap()
+                )
+            })
+            .collect();
+        let names: std::collections::BTreeSet<_> = tools
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(names, operations);
+        assert_eq!(names.len(), tools.len());
     }
 
     fn call(&mut self, id: u64, name: &str, arguments: Value) -> Value {
@@ -247,5 +248,58 @@ fn managed_restore_rejects_paths_and_disabled_writes() {
         let mut server = Server::start(allow_write);
         server.initialize();
         rejected(&server.call(3, "yuque_restore_document", request.clone()));
+    }
+}
+
+#[test]
+fn machine_and_mcp_reject_every_invalid_parameterized_operation_identically() {
+    let mut server = Server::start(true);
+    server.initialize();
+    for (index, (operation, arguments)) in [
+        ("get_book", json!({"book_id":0})),
+        ("get_toc", json!({"book_id":0})),
+        ("list_documents", json!({"book_id":0,"check_catalog":true})),
+        ("search_documents", json!({"query":"is:public"})),
+        ("get_document", json!({"book_id":1,"doc_id":0,"markdown":true})),
+        ("prepare_document", json!({"book_id":0,"doc_id":1})),
+        ("create_document", json!({"book_id":1,"title":"Example","markdown":""})),
+        ("edit_document", json!({
+            "book_id":1,"doc_id":2,"draft_version":0,"body_sha256":"invalid",
+            "operations":[{"op":"delete","target":{"id":"a"}}]
+        })),
+        ("restore_document", json!({
+            "book_id":2,"doc_id":7,"backup_id":"../outside.json",
+            "draft_version":3,"body_sha256":"a".repeat(64)
+        })),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let request = json!({"operation":operation,"arguments":arguments});
+        let mut child = Command::new(env!("CARGO_BIN_EXE_yuque"))
+            .args(["call", "--stdin", "--apply", "--json"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(request.to_string().as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{operation}");
+        assert!(output.stderr.is_empty());
+        let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(expected["state"], "rejected");
+        let actual = server.call(
+            index as u64 + 3,
+            &format!("yuque_{operation}"),
+            arguments,
+        );
+        rejected(&actual);
+        assert_eq!(actual["structuredContent"], expected, "{operation}");
     }
 }

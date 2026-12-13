@@ -19,3 +19,5 @@ Stdout contains one response: `{"state":"success","data":...}` (exit 0), `{"stat
 MCP preserves tool names and schema, checks --allow-write before launching any write, and passes --apply only for a permitted write. Per-write human approval is the client's responsibility. No shell, credentials in arguments, arbitrary commands or paths from MCP. No automatic retries. Missing or inconsistent CLI response is uncertain for writes. Existing locks, backup, revision and readback checks remain in the core. The unresolved divergent-draft recovery gap and remote publish races are not solved by this migration.
 
 Preserve the existing UpdateIo fault-injection boundary. New public capabilities first land in CLI, then MCP as needed. Keep CI fast and remove obsolete paths.
+
+The integration tests compare the generated CLI operation schema with MCP tool names and assert identical structured rejection results across every parameterized tool. Oversized machine requests are rejected using the shared input budget before MCP starts a child; incomplete pipe writes or mismatched exit statuses cannot be accepted as verified results.

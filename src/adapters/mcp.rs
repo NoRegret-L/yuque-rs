@@ -10,8 +10,8 @@ use std::{
     thread,
 };
 use yuque_rs::contract::{
-    Book, Call, Create, Document, EditRequest, GetDocument, ListDocuments, Response,
-    RestoreRequest, Search,
+    Book, Call, Create, Document, EditRequest, GetDocument, INPUT_TOO_LARGE, ListDocuments,
+    MAX_INPUT_BYTES, Response, RestoreRequest, Search,
 };
 
 #[derive(Clone)]
@@ -27,6 +27,11 @@ fn failure(state: &str, message: &str) -> CallToolResult {
 fn invoke(call: Call) -> io::Result<Response> {
     let writing = call.is_write();
     let input = serde_json::to_vec(&call)?;
+    if input.len() as u64 > MAX_INPUT_BYTES {
+        return Ok(Response::Rejected {
+            message: INPUT_TOO_LARGE.into(),
+        });
+    }
     let mut command = Command::new(std::env::current_exe()?);
     command.args(["call", "--stdin"]);
     if writing {
@@ -43,7 +48,9 @@ fn invoke(call: Call) -> io::Result<Response> {
     let output = thread::scope(|scope| {
         let writer = scope.spawn(move || stdin.write_all(&input));
         let output = child.wait_with_output();
-        let _ = writer.join();
+        writer
+            .join()
+            .map_err(|_| io::Error::other("CLI stdin writer failed"))??;
         output
     })?;
     let response: Response = serde_json::from_slice(&output.stdout)?;

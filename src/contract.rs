@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const MAX_INPUT_BYTES: u64 = 32 * 1024 * 1024;
+pub const INPUT_TOO_LARGE: &str = "Machine request exceeds size limit";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

@@ -1,72 +1,15 @@
 //! Native MCP adapter. CLI and MCP share yuque-core, not command syntax.
 use rmcp::{
     ServerHandler, ServiceExt, handler::server::wrapper::Parameters, model::CallToolResult,
-    schemars, tool, tool_handler, tool_router, transport::stdio,
+    tool, tool_handler, tool_router, transport::stdio,
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io;
 use yuque_core::{
     auth,
-    read::{self, Query, SearchScope},
-    update, write,
+    read::{self, Book, Document, GetDocument, ListDocuments, Query, Search},
+    update, write::Create,
 };
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct Book {
-    book_id: u64,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct Document {
-    book_id: u64,
-    doc_id: u64,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct ListDocuments {
-    book_id: u64,
-    #[serde(default)]
-    check_catalog: bool,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct GetDocument {
-    book_id: u64,
-    doc_id: u64,
-    /// Return Markdown instead of native content.
-    #[serde(default)]
-    markdown: bool,
-}
-
-#[derive(Deserialize, schemars::JsonSchema, Default)]
-#[serde(rename_all = "snake_case")]
-enum Scope {
-    #[default]
-    Related,
-    Public,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct Search {
-    query: String,
-    #[serde(default)]
-    scope: Scope,
-    page: Option<u64>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct Create {
-    book_id: u64,
-    title: String,
-    markdown: String,
-}
 
 #[derive(Clone)]
 struct Yuque {
@@ -150,11 +93,7 @@ impl Yuque {
         Parameters(args): Parameters<ListDocuments>,
     ) -> CallToolResult {
         execute(false, false, move || {
-            read::execute(if args.check_catalog {
-                Query::DocsCheck(args.book_id)
-            } else {
-                Query::Docs(args.book_id)
-            })
+            args.execute()
         })
         .await
     }
@@ -162,16 +101,7 @@ impl Yuque {
     #[tool(description = "Search documents by text. Default scope is related and page is 1.")]
     async fn yuque_search_documents(&self, Parameters(args): Parameters<Search>) -> CallToolResult {
         execute(false, false, move || {
-            let page = args.page.unwrap_or(1);
-
-            read::execute(Query::Search {
-                query: &args.query,
-                page,
-                scope: match args.scope {
-                    Scope::Related => SearchScope::Related,
-                    Scope::Public => SearchScope::Public,
-                },
-            })
+            args.execute()
         })
         .await
     }
@@ -184,17 +114,7 @@ impl Yuque {
         Parameters(args): Parameters<GetDocument>,
     ) -> CallToolResult {
         execute(false, false, move || {
-            read::execute(if args.markdown {
-                Query::Markdown {
-                    book: args.book_id,
-                    doc: args.doc_id,
-                }
-            } else {
-                Query::Doc {
-                    book: args.book_id,
-                    doc: args.doc_id,
-                }
-            })
+            args.execute()
         })
         .await
     }
@@ -217,7 +137,7 @@ impl Yuque {
     )]
     async fn yuque_create_document(&self, Parameters(args): Parameters<Create>) -> CallToolResult {
         execute(true, self.allow_write, move || {
-            write::create_text(args.book_id, &args.title, &args.markdown)
+            args.execute()
         })
         .await
     }

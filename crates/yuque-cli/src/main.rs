@@ -2,7 +2,7 @@ mod mcp;
 
 use std::{env, io, path::Path, process::ExitCode};
 use yuque_core::auth::{self, Action, Session};
-use yuque_core::read::{self, Query, SearchScope};
+use yuque_core::read::{self, GetDocument, ListDocuments, Query, Search, SearchScope};
 use yuque_core::{backup, update, write};
 
 const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Check OS credential store\n  mcp [--allow-write] Start stdio MCP server\n  doc prepare <book> <id> --json Read checked Lake revision\n  doc edit <book> <id> --stdin --apply --json Apply a bound Lake edit batch\n  doc restore <book> <id> --from <backup> --expect-version <n> --expect-sha256 <hash> --apply --json Restore a checked snapshot\n  doc create <book> --title <title> --stdin --json Create Markdown from stdin\n  auth login         Enter Cookie securely\n  auth status        Verify session online\n  auth logout        Remove local credential\n  auth status --json Print session state as JSON\n  user me --json     Read current user\n  book list --json   List personal books\n  book get <id> --json    Read personal book metadata\n  book toc <id> --json    Read catalog nodes\n  doc list <book> [--check] --json  List returned document summaries\n  doc get <book> <id> [--markdown] --json Read document content\n  doc update <book> <id> --lake <path> --backup <path> [--apply] --json Replace Lake content\n  doc backup <book> <id> --out <path> --json Save document snapshot\n  doc verify <book> <id> --title <title> --file <path> --json Verify existing Markdown\n  doc create <book> --title <title> --file <path> --json Create Markdown document\n  search <query> [--scope related|public] [--page <n>] --json Search documents\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
@@ -89,21 +89,13 @@ fn main() -> ExitCode {
             let Some(book) = positive_id(book) else {
                 return invalid_id();
             };
-            return run_query(if args.len() == 5 {
-                Query::DocsCheck(book)
-            } else {
-                Query::Docs(book)
-            });
+            return run_result(ListDocuments { book_id: book, check_catalog: args.len() == 5 }.execute());
         }
         ["doc", "get", book, doc, "--json"] | ["doc", "get", book, doc, "--markdown", "--json"] => {
             let (Some(book), Some(doc)) = (positive_id(book), positive_id(doc)) else {
                 return invalid_id();
             };
-            return run_query(if args.len() == 6 {
-                Query::Markdown { book, doc }
-            } else {
-                Query::Doc { book, doc }
-            });
+            return run_result(GetDocument { book_id: book, doc_id: doc, markdown: args.len() == 6 }.execute());
         }
         [
             "doc",
@@ -243,12 +235,7 @@ fn search(query: &str, options: &[&str]) -> ExitCode {
             _ => return invalid_search(),
         }
     }
-    let query = Query::Search {
-        query,
-        page: page.unwrap_or(1),
-        scope: scope.unwrap_or(SearchScope::Related),
-    };
-    run_query(query)
+    run_result(Search { query: query.into(), page, scope: scope.unwrap_or_default() }.execute())
 }
 
 fn invalid_search() -> ExitCode {

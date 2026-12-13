@@ -97,20 +97,14 @@ impl Server {
         }));
         let result = self.request(2, "tools/list", json!({}));
         let tools = result["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 11);
-        for name in [
-            "yuque_get_user",
-            "yuque_auth_status",
-            "yuque_list_books",
-            "yuque_get_book",
-            "yuque_get_toc",
-            "yuque_list_documents",
-            "yuque_search_documents",
-            "yuque_get_document",
-            "yuque_prepare_document",
-            "yuque_create_document",
-            "yuque_edit_document",
-        ] {
+        let capabilities = yuque_core::PUBLIC_TOOLS;
+        assert_eq!(tools.len(), capabilities.len());
+        let help = Command::new(env!("CARGO_BIN_EXE_yuque"))
+            .arg("--help").output().unwrap();
+        assert!(help.status.success());
+        let help = String::from_utf8(help.stdout).unwrap();
+        for &(name, cli) in capabilities {
+            assert!(help.contains(cli), "Missing CLI capability: {cli}");
             assert!(tools.iter().any(|tool| tool["name"] == name));
         }
     }

@@ -3,11 +3,15 @@ use crate::{
     http::{self, Route},
 };
 use reqwest::StatusCode;
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, io};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum SearchScope {
+    #[default]
     Related,
     Public,
 }
@@ -33,6 +37,76 @@ impl SearchScope {
             ));
         }
         Ok(format!("{query} is:{}", self.as_str()))
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Book {
+    pub book_id: u64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Document {
+    pub book_id: u64,
+    pub doc_id: u64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListDocuments {
+    pub book_id: u64,
+    #[serde(default)]
+    pub check_catalog: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GetDocument {
+    pub book_id: u64,
+    pub doc_id: u64,
+    /// Return Markdown instead of native content.
+    #[serde(default)]
+    pub markdown: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Search {
+    pub query: String,
+    #[serde(default)]
+    pub scope: SearchScope,
+    pub page: Option<u64>,
+}
+
+impl ListDocuments {
+    pub fn execute(&self) -> io::Result<Value> {
+        execute(if self.check_catalog {
+            Query::DocsCheck(self.book_id)
+        } else {
+            Query::Docs(self.book_id)
+        })
+    }
+}
+
+impl GetDocument {
+    pub fn execute(&self) -> io::Result<Value> {
+        execute(if self.markdown {
+            Query::Markdown { book: self.book_id, doc: self.doc_id }
+        } else {
+            Query::Doc { book: self.book_id, doc: self.doc_id }
+        })
+    }
+}
+
+impl Search {
+    pub fn execute(&self) -> io::Result<Value> {
+        execute(Query::Search {
+            query: &self.query,
+            page: self.page.unwrap_or(1),
+            scope: self.scope,
+        })
     }
 }
 

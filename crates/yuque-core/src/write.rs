@@ -103,14 +103,28 @@ pub fn verify_existing(book: u64, doc: u64, title: &str, path: &Path) -> io::Res
 }
 
 pub fn create(book: u64, title: &str, path: &Path) -> io::Result<Value> {
-    create_text(book, title, &load(path)?)
+    Create { book_id: book, title: title.into(), markdown: load(path)? }.execute()
 }
 
 pub fn create_from_reader(book: u64, title: &str, reader: impl Read) -> io::Result<Value> {
-    create_text(book, title, &load_reader(reader)?)
+    Create { book_id: book, title: title.into(), markdown: load_reader(reader)? }.execute()
 }
 
-pub fn create_text(book: u64, title: &str, body: &str) -> io::Result<Value> {
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Create {
+    pub book_id: u64,
+    pub title: String,
+    pub markdown: String,
+}
+
+impl Create {
+    pub fn execute(&self) -> io::Result<Value> {
+        create_text(self.book_id, &self.title, &self.markdown)
+    }
+}
+
+fn create_text(book: u64, title: &str, body: &str) -> io::Result<Value> {
     if body.len() as u64 > MAX_BODY_BYTES {
         return Err(invalid("Input file exceeds size limit"));
     }

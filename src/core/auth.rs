@@ -109,5 +109,4 @@ mod tests {
             assert_eq!(classify(status, Some(&valid)), Session::Indeterminate);
         }
     }
-
 }

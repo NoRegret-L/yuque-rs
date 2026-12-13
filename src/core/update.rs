@@ -7,8 +7,7 @@ use super::{
     read,
 };
 use reqwest::StatusCode;
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use crate::contract::{EditRequest, RestoreRequest};
 use serde_json::{Value, json};
 use std::{
     io::{self, Read},
@@ -113,19 +112,6 @@ pub fn prepare(core: &Core<'_>, book: u64, doc: u64) -> io::Result<Value> {
     prepared(&snapshot, book, doc)
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EditRequest {
-    pub book_id: u64,
-    pub doc_id: u64,
-    /// Copy from the same prepare result.
-    pub draft_version: u64,
-    /// Complete original Lake SHA256, not a node hash.
-    pub body_sha256: String,
-    /// All targets refer to the original snapshot; fragments are native Lake.
-    pub operations: Vec<lake::Operation>,
-}
-
 impl EditRequest {
     pub fn validate(&self) -> io::Result<()> {
         if self.book_id == 0
@@ -187,7 +173,12 @@ fn edit_request(book: u64, doc: u64, reader: impl Read) -> io::Result<EditReques
     Ok(request)
 }
 
-pub fn edit_from_reader(core: &Core<'_>, book: u64, doc: u64, reader: impl Read) -> io::Result<Value> {
+pub fn edit_from_reader(
+    core: &Core<'_>,
+    book: u64,
+    doc: u64,
+    reader: impl Read,
+) -> io::Result<Value> {
     apply_edit(core, edit_request(book, doc, reader)?)
 }
 
@@ -256,18 +247,6 @@ fn restore_body(snapshot: &Value, book: u64, doc: u64) -> io::Result<&str> {
     }
     validate_body(body)?;
     Ok(body)
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RestoreRequest {
-    pub book_id: u64,
-    pub doc_id: u64,
-    /// Managed backup ID returned by edit or restore; never a filesystem path.
-    pub backup_id: String,
-    /// Current revision from a fresh prepare result.
-    pub draft_version: u64,
-    pub body_sha256: String,
 }
 
 fn validate_restore_revision(book: u64, doc: u64, hash: &str) -> io::Result<()> {
@@ -419,7 +398,9 @@ struct RemoteUpdate<'a> {
 
 impl UpdateIo for RemoteUpdate<'_> {
     fn persist(&mut self, snapshot: &Value) -> io::Result<()> {
-        self.core.storage.persist(self.backup_path, &serde_json::to_vec(snapshot)?)
+        self.core
+            .storage
+            .persist(self.backup_path, &serde_json::to_vec(snapshot)?)
     }
 
     fn capture(&mut self) -> io::Result<Value> {
@@ -427,7 +408,10 @@ impl UpdateIo for RemoteUpdate<'_> {
     }
 
     fn save(&mut self, payload: &Value) -> io::Result<StatusCode> {
-        self.core.transport.save_lake(self.cookie, self.doc, payload).map(|(status, _)| status)
+        self.core
+            .transport
+            .save_lake(self.cookie, self.doc, payload)
+            .map(|(status, _)| status)
     }
 
     fn edit(&mut self) -> io::Result<Value> {
@@ -435,7 +419,10 @@ impl UpdateIo for RemoteUpdate<'_> {
     }
 
     fn publish(&mut self) -> io::Result<StatusCode> {
-        self.core.transport.publish(self.cookie, self.doc).map(|(status, _)| status)
+        self.core
+            .transport
+            .publish(self.cookie, self.doc)
+            .map(|(status, _)| status)
     }
 
     fn published(&mut self) -> io::Result<Value> {

@@ -97,7 +97,20 @@ impl Server {
         }));
         let result = self.request(2, "tools/list", json!({}));
         let tools = result["tools"].as_array().unwrap();
-        let capabilities = yuque_rs::core::PUBLIC_TOOLS;
+        let capabilities = &[
+    ("yuque_get_user", "user me --json"),
+    ("yuque_auth_status", "auth status --json"),
+    ("yuque_list_books", "book list --json"),
+    ("yuque_get_book", "book get"),
+    ("yuque_get_toc", "book toc"),
+    ("yuque_list_documents", "doc list"),
+    ("yuque_search_documents", "search"),
+    ("yuque_get_document", "doc get"),
+    ("yuque_prepare_document", "doc prepare"),
+    ("yuque_create_document", "doc create"),
+    ("yuque_edit_document", "doc edit"),
+    ("yuque_restore_document", "doc restore"),
+];
         assert_eq!(tools.len(), capabilities.len());
         let help = Command::new(env!("CARGO_BIN_EXE_yuque"))
             .arg("--help")
@@ -134,7 +147,7 @@ fn rejected(result: &Value) {
 }
 
 #[test]
-fn native_read_and_write_guards() {
+fn cli_backed_read_and_write_guards() {
     let mut server = Server::start(false);
     server.initialize();
     rejected(&server.call(3, "yuque_get_book", json!({"book_id":0})));
@@ -156,7 +169,7 @@ fn native_read_and_write_guards() {
 }
 
 #[test]
-fn native_write_validates_before_network() {
+fn cli_backed_write_validates_before_network() {
     let mut server = Server::start(true);
     server.initialize();
     rejected(&server.call(

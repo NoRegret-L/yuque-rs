@@ -1,8 +1,7 @@
 //! Conservative, byte-preserving edits for the XML-compatible Lake subset.
 //! Parsing never serializes the document. All coordinates refer to its original bytes.
 use roxmltree::Document;
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use crate::contract::{Operation, Target};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{io, ops::Range};
@@ -25,22 +24,6 @@ pub struct Node {
     pub sha256: String,
     pub range: Range<usize>,
     pub editable: bool,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum Target {
-    Id { id: String },
-    Path { path: Vec<usize>, sha256: String },
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Operation {
-    Replace { target: Target, fragment: String },
-    InsertBefore { target: Target, fragment: String },
-    Delete { target: Target },
-    MoveBefore { source: Target, target: Target },
 }
 
 fn plain_tag(name: &str) -> bool {

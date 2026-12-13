@@ -1,15 +1,17 @@
-//! Native MCP adapter. CLI and MCP share yuque-core, not command syntax.
+//! MCP is a consumer of the CLI machine contract, never the business core.
 use rmcp::{
     ServerHandler, ServiceExt, handler::server::wrapper::Parameters, model::CallToolResult, tool,
     tool_handler, tool_router, transport::stdio,
 };
-use serde_json::{Value, json};
-use std::io;
-use yuque_rs::core::{
-    Core, auth,
-    read::{self, Book, Document, GetDocument, ListDocuments, Query, Search},
-    update,
-    write::Create,
+use serde_json::json;
+use std::{
+    io::{self, Write},
+    process::{Command, Stdio},
+    thread,
+};
+use yuque_rs::contract::{
+    Book, Call, Create, Document, EditRequest, GetDocument, ListDocuments, Response, RestoreRequest,
+    Search,
 };
 
 #[derive(Clone)]
@@ -21,32 +23,55 @@ fn failure(state: &str, message: &str) -> CallToolResult {
     CallToolResult::structured_error(json!({"state": state, "message": message}))
 }
 
-async fn execute(
-    writing: bool,
-    allowed: bool,
-    operation: impl FnOnce(&Core<'_>) -> io::Result<Value> + Send + 'static,
-) -> CallToolResult {
+// Fixed executable and arguments; all document content stays in stdin.
+fn invoke(call: Call) -> io::Result<Response> {
+    let writing = call.is_write();
+    let input = serde_json::to_vec(&call)?;
+    let mut command = Command::new(std::env::current_exe()?);
+    command.args(["call", "--stdin"]);
+    if writing {
+        command.arg("--apply");
+    }
+    let mut child = command
+        .arg("--json")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    // Drain stdout while writing stdin to avoid a pipe deadlock on large requests.
+    let output = thread::scope(|scope| {
+        let writer = scope.spawn(move || stdin.write_all(&input));
+        let output = child.wait_with_output();
+        let _ = writer.join();
+        output
+    })?;
+    let response: Response = serde_json::from_slice(&output.stdout)?;
+    if output.status.code() != Some(i32::from(response.exit_code())) {
+        return Err(io::Error::other("CLI response and exit status disagree"));
+    }
+    Ok(response)
+}
+
+async fn execute(allowed: bool, call: Call) -> CallToolResult {
+    let writing = call.is_write();
     if writing && !allowed {
         return failure(
             "rejected",
             "Writes disabled; enable --allow-write and approve each write",
         );
     }
-    match tokio::task::spawn_blocking(move || operation(&yuque_rs::service())).await {
-        Ok(Ok(data)) => CallToolResult::structured(json!({"state":"success","data":data})),
-        Ok(Err(error)) => failure(
-            if error.kind() == io::ErrorKind::InvalidInput {
-                "rejected"
-            } else if writing {
-                "uncertain"
+    match tokio::task::spawn_blocking(move || invoke(call)).await {
+        Ok(Ok(response)) => {
+            if response.exit_code() == 0 {
+                CallToolResult::structured(json!(response))
             } else {
-                "failed"
-            },
-            &error.to_string(),
-        ),
-        Err(_) => failure(
+                CallToolResult::structured_error(json!(response))
+            }
+        }
+        _ => failure(
             if writing { "uncertain" } else { "failed" },
-            "Operation not verified; inspect remote state before retrying writes",
+            "CLI outcome not verified; inspect remote state before retrying writes",
         ),
     }
 }
@@ -55,37 +80,27 @@ async fn execute(
 impl Yuque {
     #[tool(description = "Get the currently authenticated Yuque user.")]
     async fn yuque_get_user(&self) -> CallToolResult {
-        execute(false, false, |core| read::execute(core, Query::User)).await
+        execute(false, Call::GetUser).await
     }
 
     #[tool(description = "Check the stored Yuque session without exposing credentials.")]
     async fn yuque_auth_status(&self) -> CallToolResult {
-        execute(false, false, |core| {
-            let state = auth::status(core)?;
-            Ok(state.json())
-        })
-        .await
+        execute(false, Call::AuthStatus).await
     }
 
     #[tool(description = "List personal Yuque books with numeric IDs.")]
     async fn yuque_list_books(&self) -> CallToolResult {
-        execute(false, false, |core| read::execute(core, Query::Books)).await
+        execute(false, Call::ListBooks).await
     }
 
     #[tool(description = "Get metadata for a personal book by numeric ID.")]
     async fn yuque_get_book(&self, Parameters(args): Parameters<Book>) -> CallToolResult {
-        execute(false, false, move |core| {
-            read::execute(core, Query::Book(args.book_id))
-        })
-        .await
+        execute(false, Call::GetBook(args)).await
     }
 
     #[tool(description = "Get the table of contents of a book.")]
     async fn yuque_get_toc(&self, Parameters(args): Parameters<Book>) -> CallToolResult {
-        execute(false, false, move |core| {
-            read::execute(core, Query::Toc(args.book_id))
-        })
-        .await
+        execute(false, Call::GetToc(args)).await
     }
 
     #[tool(description = "List documents in a book; optionally compare with its catalog.")]
@@ -93,12 +108,12 @@ impl Yuque {
         &self,
         Parameters(args): Parameters<ListDocuments>,
     ) -> CallToolResult {
-        execute(false, false, move |core| args.execute(core)).await
+        execute(false, Call::ListDocuments(args)).await
     }
 
     #[tool(description = "Search documents by text. Default scope is related and page is 1.")]
     async fn yuque_search_documents(&self, Parameters(args): Parameters<Search>) -> CallToolResult {
-        execute(false, false, move |core| args.execute(core)).await
+        execute(false, Call::SearchDocuments(args)).await
     }
 
     #[tool(
@@ -108,7 +123,7 @@ impl Yuque {
         &self,
         Parameters(args): Parameters<GetDocument>,
     ) -> CallToolResult {
-        execute(false, false, move |core| args.execute(core)).await
+        execute(false, Call::GetDocument(args)).await
     }
 
     #[tool(
@@ -118,17 +133,14 @@ impl Yuque {
         &self,
         Parameters(args): Parameters<Document>,
     ) -> CallToolResult {
-        execute(false, false, move |core| {
-            update::prepare(core, args.book_id, args.doc_id)
-        })
-        .await
+        execute(false, Call::PrepareDocument(args)).await
     }
 
     #[tool(
         description = "Create a private Markdown document in a book. Requires explicit human approval. Never retry an uncertain write automatically."
     )]
     async fn yuque_create_document(&self, Parameters(args): Parameters<Create>) -> CallToolResult {
-        execute(true, self.allow_write, move |core| args.execute(core)).await
+        execute(self.allow_write, Call::CreateDocument(args)).await
     }
 
     #[tool(
@@ -136,9 +148,9 @@ impl Yuque {
     )]
     async fn yuque_edit_document(
         &self,
-        Parameters(args): Parameters<update::EditRequest>,
+        Parameters(args): Parameters<EditRequest>,
     ) -> CallToolResult {
-        execute(true, self.allow_write, move |core| update::apply_edit(core, args)).await
+        execute(self.allow_write, Call::EditDocument(args)).await
     }
 
     #[tool(
@@ -146,12 +158,9 @@ impl Yuque {
     )]
     async fn yuque_restore_document(
         &self,
-        Parameters(args): Parameters<update::RestoreRequest>,
+        Parameters(args): Parameters<RestoreRequest>,
     ) -> CallToolResult {
-        execute(true, self.allow_write, move |core| {
-            update::restore_managed(core, args)
-        })
-        .await
+        execute(self.allow_write, Call::RestoreDocument(args)).await
     }
 }
 

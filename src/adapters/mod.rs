@@ -1,4 +1,5 @@
 mod cli;
+mod machine;
 mod mcp;
 
 use std::{env, process::ExitCode};

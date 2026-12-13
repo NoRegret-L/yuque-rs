@@ -1,13 +1,19 @@
 use std::{io, path::Path, process::ExitCode};
 use yuque_rs::core::auth::{self, Session};
-use yuque_rs::core::read::{self, GetDocument, ListDocuments, Query, Search, SearchScope};
+use super::machine;
+use yuque_rs::contract::{GetDocument, ListDocuments, RestoreRequest, Search, SearchScope};
+use yuque_rs::core::read::{self, Query};
 use yuque_rs::core::{Core, backup, update, write};
 
-const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Check OS credential store\n  mcp [--allow-write] Start stdio MCP server\n  doc prepare <book> <id> --json Read checked Lake revision\n  doc edit <book> <id> --stdin --apply --json Apply a bound Lake edit batch\n  doc restore <book> <id> --from <backup> --expect-version <n> --expect-sha256 <hash> --apply --json Restore a checked snapshot\n  doc restore <book> <id> --backup-id <id> --expect-version <n> --expect-sha256 <hash> --apply --json Restore a managed backup\n  doc create <book> --title <title> --stdin --json Create Markdown from stdin\n  auth login         Enter Cookie securely\n  auth status        Verify session online\n  auth logout        Remove local credential\n  auth status --json Print session state as JSON\n  user me --json     Read current user\n  book list --json   List personal books\n  book get <id> --json    Read personal book metadata\n  book toc <id> --json    Read catalog nodes\n  doc list <book> [--check] --json  List returned document summaries\n  doc get <book> <id> [--markdown] --json Read document content\n  doc update <book> <id> --lake <path> --backup <path> [--apply] --json Replace Lake content\n  doc backup <book> <id> --out <path> --json Save document snapshot\n  doc verify <book> <id> --title <title> --file <path> --json Verify existing Markdown\n  doc create <book> --title <title> --file <path> --json Create Markdown document\n  search <query> [--scope related|public] [--page <n>] --json Search documents\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
+const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Check OS credential store\n  mcp [--allow-write] Start stdio MCP server\n  call --stdin [--apply] --json Execute one machine request\n  schema --json      Print machine request JSON Schema\n  doc prepare <book> <id> --json Read checked Lake revision\n  doc edit <book> <id> --stdin --apply --json Apply a bound Lake edit batch\n  doc restore <book> <id> --from <backup> --expect-version <n> --expect-sha256 <hash> --apply --json Restore a checked snapshot\n  doc restore <book> <id> --backup-id <id> --expect-version <n> --expect-sha256 <hash> --apply --json Restore a managed backup\n  doc create <book> --title <title> --stdin --json Create Markdown from stdin\n  auth login         Enter Cookie securely\n  auth status        Verify session online\n  auth logout        Remove local credential\n  auth status --json Print session state as JSON\n  user me --json     Read current user\n  book list --json   List personal books\n  book get <id> --json    Read personal book metadata\n  book toc <id> --json    Read catalog nodes\n  doc list <book> [--check] --json  List returned document summaries\n  doc get <book> <id> [--markdown] --json Read document content\n  doc update <book> <id> --lake <path> --backup <path> [--apply] --json Replace Lake content\n  doc backup <book> <id> --out <path> --json Save document snapshot\n  doc verify <book> <id> --title <title> --file <path> --json Verify existing Markdown\n  doc create <book> --title <title> --file <path> --json Create Markdown document\n  search <query> [--scope related|public] [--page <n>] --json Search documents\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
 
 pub(super) fn run(args: &[&str]) -> ExitCode {
     let core = yuque_rs::service();
     match args {
+        ["call", "--stdin", "--json"] | ["call", "--stdin", "--apply", "--json"] => {
+            return machine::run(&core, args.len() == 4);
+        }
+        ["schema", "--json"] => println!("{}", schemars::schema_for!(yuque_rs::contract::Call)),
         [] | ["help" | "-h" | "--help"] => println!("{HELP}"),
         ["-V" | "--version"] => println!("yuque {}", env!("CARGO_PKG_VERSION")),
         [
@@ -29,13 +35,16 @@ pub(super) fn run(args: &[&str]) -> ExitCode {
             else {
                 return invalid_id();
             };
-            return run_result(update::restore_managed(&core, update::RestoreRequest {
-                book_id: book,
-                doc_id: doc,
-                backup_id: (*id).into(),
-                draft_version: version,
-                body_sha256: (*hash).into(),
-            }));
+            return run_result(update::restore_managed(
+                &core,
+                RestoreRequest {
+                    book_id: book,
+                    doc_id: doc,
+                    backup_id: (*id).into(),
+                    draft_version: version,
+                    body_sha256: (*hash).into(),
+                },
+            ));
         }
         [
             "doc",
@@ -58,7 +67,8 @@ pub(super) fn run(args: &[&str]) -> ExitCode {
             ) else {
                 return invalid_id();
             };
-            return run_result(update::restore_from_path(&core,
+            return run_result(update::restore_from_path(
+                &core,
                 book,
                 doc,
                 Path::new(path),
@@ -70,7 +80,12 @@ pub(super) fn run(args: &[&str]) -> ExitCode {
             let (Some(book), Some(doc)) = (positive_id(book), positive_id(doc)) else {
                 return invalid_id();
             };
-            return run_result(update::edit_from_reader(&core, book, doc, io::stdin().lock()));
+            return run_result(update::edit_from_reader(
+                &core,
+                book,
+                doc,
+                io::stdin().lock(),
+            ));
         }
         ["doc", "prepare", book, doc, "--json"] => {
             let (Some(book), Some(doc)) = (positive_id(book), positive_id(doc)) else {
@@ -82,7 +97,12 @@ pub(super) fn run(args: &[&str]) -> ExitCode {
             let Some(book) = positive_id(book) else {
                 return invalid_id();
             };
-            return run_result(write::create_from_reader(&core, book, title, io::stdin().lock()));
+            return run_result(write::create_from_reader(
+                &core,
+                book,
+                title,
+                io::stdin().lock(),
+            ));
         }
         ["doctor"] => match auth::doctor(&core) {
             Ok(()) => println!("Credential store available"),
@@ -94,11 +114,14 @@ pub(super) fn run(args: &[&str]) -> ExitCode {
             let Some(id) = positive_id(id) else {
                 return invalid_id();
             };
-            return run_query(&core, if *action == "get" {
-                Query::Book(id)
-            } else {
-                Query::Toc(id)
-            });
+            return run_query(
+                &core,
+                if *action == "get" {
+                    Query::Book(id)
+                } else {
+                    Query::Toc(id)
+                },
+            );
         }
         ["doc", "list", book, "--json"] | ["doc", "list", book, "--check", "--json"] => {
             let Some(book) = positive_id(book) else {
@@ -151,7 +174,8 @@ pub(super) fn run(args: &[&str]) -> ExitCode {
             let (Some(book), Some(doc)) = (positive_id(book), positive_id(doc)) else {
                 return invalid_id();
             };
-            return run_result(update::update(&core,
+            return run_result(update::update(
+                &core,
                 book,
                 doc,
                 Path::new(path),
@@ -179,7 +203,13 @@ pub(super) fn run(args: &[&str]) -> ExitCode {
             let (Some(book), Some(doc)) = (positive_id(book), positive_id(doc)) else {
                 return invalid_id();
             };
-            return run_result(write::verify_existing(&core, book, doc, title, Path::new(path)));
+            return run_result(write::verify_existing(
+                &core,
+                book,
+                doc,
+                title,
+                Path::new(path),
+            ));
         }
         [
             "doc",

@@ -1,8 +1,9 @@
-//! Yuque business operations shared by CLI and MCP.
+//! Yuque business operations used by the CLI.
+pub mod contract;
 pub mod core;
 mod infra;
 
-/// Assemble the same business core for either entry point.
+/// Assemble the business core for CLI operations.
 pub fn service() -> core::Core<'static> {
     infra::service()
 }

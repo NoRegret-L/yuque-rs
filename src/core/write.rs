@@ -5,6 +5,7 @@ use super::{
     ports::Route,
     read,
 };
+use crate::contract::Create;
 use pulldown_cmark::{Options, Parser, TextMergeStream};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -111,14 +112,6 @@ pub fn create_from_reader(
     .execute(core)
 }
 
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Create {
-    pub book_id: u64,
-    pub title: String,
-    pub markdown: String,
-}
-
 impl Create {
     pub fn execute(&self, core: &Core<'_>) -> io::Result<Value> {
         create_text(core, self.book_id, &self.title, &self.markdown)
@@ -145,8 +138,10 @@ fn create_text(core: &Core<'_>, book: u64, title: &str, body: &str) -> io::Resul
         )));
     }
     let doc = created_id(response.as_ref(), book)?;
-    let checked =
-        core.transport.get(&cookie, Route::Markdown { book, doc }).and_then(|(status, body)| {
+    let checked = core
+        .transport
+        .get(&cookie, Route::Markdown { book, doc })
+        .and_then(|(status, body)| {
             read::project(read::Query::Markdown { book, doc }, status, body.as_ref())
         });
     if !checked.is_ok_and(|result| verify(&result, title, body)) {

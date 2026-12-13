@@ -2,7 +2,7 @@
 use std::io::{self, Read};
 
 // Bound local input as well as the existing HTTP response budget.
-pub(crate) const MAX_BODY_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) use crate::contract::MAX_INPUT_BYTES as MAX_BODY_BYTES;
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)

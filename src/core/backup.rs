@@ -124,5 +124,4 @@ mod tests {
         let missing = json!({"data":{"id":7,"format":"lake","body_asl":"draft"}});
         assert!(edit_fields(2, 7, Some(&missing)).is_err());
     }
-
 }

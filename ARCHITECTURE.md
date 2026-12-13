@@ -1,13 +1,21 @@
 # Architecture
 
-One core, two entry points, one contract, synchronized evolution, minimal maintenance cost.
+CLI-first / CLI-as-API: one core, one CLI contract, multiple consumers, minimal maintenance.
 
-- One Cargo package, one library and one executable (`yuque`).
-- `src/core`: shared request types, business operations, document rules and results.
-- `src/adapters`: CLI and MCP protocol parsing, formatting and write authorization. Neither adapter calls the other; the executable selects an entry point.
-- `src/infra`: HTTPS transport, OS credential storage, bounded file input and verified backup persistence.
-- `tests`: CLI and MCP integration tests; business tests remain beside their implementation.
+- One Cargo package, one executable (`yuque`). CLI is the only public business execution interface.
+- `src/contract.rs`: serializable request types, response envelope, write classification, generated schema. No IO implementations or business logic.
+- `src/adapters/cli.rs`: existing interactive and script commands. `machine.rs`: JSON stdin dispatch to the same core.
+- `src/adapters/mcp.rs`: semantic MCP tools; calls the installed executable using a fixed argument vector and JSON stdin. Never imports core or infrastructure.
+- `src/core`: business rules and the three real external ports. `src/infra`: their implementations.
 
-Dependencies should point inward; prefer existing concrete implementations and introduce ports only where a real boundary or a test requires one. Do not duplicate business logic, introduce generic command buses, or expose local credentials or arbitrary file paths to MCP. Preserve the existing UpdateIo fault-injection boundary. Shared input and output contracts must evolve together; all mutations retain explicit authorization, revision checks, backups and no automatic retry on an uncertain result.
+Current consumers: MCP only. Do not build GUI, HTTP servers, SDKs or speculative extension frameworks.
 
-The composition root assembles the same Core context for both adapters. The core owns three external ports (transport, credentials and storage); concrete implementations depend on those ports. The existing io::Error mappings still need a unified business error contract. Treat that as follow-up work, not as a reason to add speculative abstractions. Existing command syntax and public tool names are compatibility contracts.
+## Machine contract
+
+`yuque call --stdin --json` reads exactly one request, e.g. `{"operation":"get_book","arguments":{"book_id":123}}`. Add `--apply` before `--json` for writes. `yuque schema --json` emits the request JSON Schema from the same Rust types used by MCP. Machine requests are UTF-8 JSON, bounded to the existing 32 MiB input budget, including envelope overhead.
+
+Stdout contains one response: `{"state":"success","data":...}` (exit 0), `{"state":"rejected","message":"..."}` (exit 2), or `{"state":"failed"|"uncertain","message":"..."}` (exit 1). Auth status success means the check completed; inspect its data state. Existing individual CLI command syntax, output and exit codes remain compatible.
+
+MCP preserves tool names and schema, checks --allow-write before launching any write, and passes --apply only for a permitted write. Per-write human approval is the client's responsibility. No shell, credentials in arguments, arbitrary commands or paths from MCP. No automatic retries. Missing or inconsistent CLI response is uncertain for writes. Existing locks, backup, revision and readback checks remain in the core. The unresolved divergent-draft recovery gap and remote publish races are not solved by this migration.
+
+Preserve the existing UpdateIo fault-injection boundary. New public capabilities first land in CLI, then MCP as needed. Keep CI fast and remove obsolete paths.

@@ -132,4 +132,3 @@ pub(crate) fn read_backup(path: &Path) -> io::Result<Value> {
     }
     serde_json::from_slice(&bytes).map_err(|_| invalid("Invalid backup JSON"))
 }
-

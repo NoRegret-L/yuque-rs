@@ -7,14 +7,12 @@ fn credential() -> io::Result<keyring::Entry> {
 }
 
 pub(crate) fn stored_cookie() -> io::Result<String> {
-    match credential()?.get_password() {
-        Ok(cookie) => Ok(cookie),
-        Err(keyring::Error::NoEntry) => Err(io::Error::new(
+    read()?.ok_or_else(|| {
+        io::Error::new(
             io::ErrorKind::PermissionDenied,
             "Not authenticated; run yuque auth login",
-        )),
-        Err(_) => Err(io::Error::other("Could not read credential")),
-    }
+        )
+    })
 }
 
 pub(crate) fn read() -> io::Result<Option<String>> {

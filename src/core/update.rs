@@ -384,7 +384,9 @@ pub fn update(
     let snapshot = backup::capture(&cookie, book, doc)?;
     let version = plan(&snapshot)?;
     if !apply {
-        return Ok(json!({"book_id":book,"doc_id":doc,"draft_version":version,"dry_run":true,"changed":snapshot["edit"]["body_asl"].as_str()!=Some(&body)}));
+        return Ok(
+            json!({"book_id":book,"doc_id":doc,"draft_version":version,"dry_run":true,"changed":snapshot["edit"]["body_asl"].as_str()!=Some(&body)}),
+        );
     }
     if snapshot["edit"]["body_asl"].as_str() == Some(&body) {
         return Err(invalid("No content change"));

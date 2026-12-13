@@ -1,8 +1,8 @@
 //! Experimental native Lake replacement with explicit preflight and backup.
 use crate::{auth, backup, http, lake, read, write};
 use reqwest::StatusCode;
-use serde::{Deserialize, Serialize};
 use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File, OpenOptions},
@@ -181,9 +181,13 @@ pub struct EditRequest {
 
 impl EditRequest {
     pub fn validate(&self) -> io::Result<()> {
-        if self.book_id == 0 || self.doc_id == 0
+        if self.book_id == 0
+            || self.doc_id == 0
             || self.body_sha256.len() != 64
-            || !self.body_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !self
+                .body_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
             || self.operations.is_empty()
         {
             return Err(invalid("Invalid Lake edit request or document identity"));
@@ -199,7 +203,9 @@ struct InputBudget(u64);
 
 impl io::Write for InputBudget {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0 = self.0.checked_sub(bytes.len() as u64)
+        self.0 = self
+            .0
+            .checked_sub(bytes.len() as u64)
             .ok_or_else(|| invalid("Document input exceeds size limit"))?;
         Ok(bytes.len())
     }
@@ -210,14 +216,17 @@ impl io::Write for InputBudget {
 }
 
 fn bound_edit(snapshot: &Value, book: u64, doc: u64, request: &EditRequest) -> io::Result<String> {
-    if request.book_id != book || request.doc_id != doc
+    if request.book_id != book
+        || request.doc_id != doc
         || snapshot["book_id"].as_u64() != Some(book)
         || snapshot["doc_id"].as_u64() != Some(doc)
         || plan(snapshot)? != request.draft_version
     {
         return Err(invalid("Stale or mismatched document revision"));
     }
-    let body = snapshot["edit"]["body_asl"].as_str().ok_or_else(|| invalid("Missing Lake"))?;
+    let body = snapshot["edit"]["body_asl"]
+        .as_str()
+        .ok_or_else(|| invalid("Missing Lake"))?;
     validate_body(body)?;
     lake::edit(body, &request.body_sha256, &request.operations)
 }
@@ -690,7 +699,13 @@ mod tests {
             "operations":[{"op":"replace","target":{"id":"a"},"fragment":"<p id='a'>B</p>"}]
         });
         assert_eq!(
-            bound_edit(&snapshot, 2, 7, &serde_json::from_value(request.clone()).unwrap()).unwrap(),
+            bound_edit(
+                &snapshot,
+                2,
+                7,
+                &serde_json::from_value(request.clone()).unwrap()
+            )
+            .unwrap(),
             "<!doctype lake><p id='a'>B</p><card name='image'/>"
         );
         for (key, wrong) in [
@@ -700,7 +715,15 @@ mod tests {
             ("body_sha256", json!("stale")),
         ] {
             let previous = std::mem::replace(&mut request[key], wrong);
-            assert!(bound_edit(&snapshot, 2, 7, &serde_json::from_value(request.clone()).unwrap()).is_err());
+            assert!(
+                bound_edit(
+                    &snapshot,
+                    2,
+                    7,
+                    &serde_json::from_value(request.clone()).unwrap()
+                )
+                .is_err()
+            );
             request[key] = previous;
         }
         assert!(edit_request(2, 8, request.to_string().as_bytes()).is_err());

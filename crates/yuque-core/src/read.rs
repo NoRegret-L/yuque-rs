@@ -292,7 +292,10 @@ pub fn execute(query: Query<'_>) -> io::Result<Value> {
         Query::User | Query::Books => true,
     };
     if !valid {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Expected positive numeric resource IDs"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Expected positive numeric resource IDs",
+        ));
     }
     let prepared = match query {
         Query::Search { query, scope, .. } => Some(scope.prepare(query)?),

@@ -131,7 +131,6 @@ impl Yuque {
     #[tool(description = "Get metadata for a personal book by numeric ID.")]
     async fn yuque_get_book(&self, Parameters(args): Parameters<Book>) -> CallToolResult {
         execute(false, false, move || {
-
             read::execute(Query::Book(args.book_id))
         })
         .await
@@ -140,7 +139,6 @@ impl Yuque {
     #[tool(description = "Get the table of contents of a book.")]
     async fn yuque_get_toc(&self, Parameters(args): Parameters<Book>) -> CallToolResult {
         execute(false, false, move || {
-
             read::execute(Query::Toc(args.book_id))
         })
         .await
@@ -152,7 +150,6 @@ impl Yuque {
         Parameters(args): Parameters<ListDocuments>,
     ) -> CallToolResult {
         execute(false, false, move || {
-
             read::execute(if args.check_catalog {
                 Query::DocsCheck(args.book_id)
             } else {
@@ -187,7 +184,6 @@ impl Yuque {
         Parameters(args): Parameters<GetDocument>,
     ) -> CallToolResult {
         execute(false, false, move || {
-
             read::execute(if args.markdown {
                 Query::Markdown {
                     book: args.book_id,
@@ -229,11 +225,11 @@ impl Yuque {
     #[tool(
         description = "Apply a batch of Lake node edits with automatic backup and revision checks. First call yuque_prepare_document. Use only editable nodes; target by unique id or path and sha256. Requires explicit human approval. Never retry an uncertain write automatically."
     )]
-    async fn yuque_edit_document(&self, Parameters(args): Parameters<update::EditRequest>) -> CallToolResult {
-        execute(true, self.allow_write, move || {
-            update::apply_edit(args)
-        })
-        .await
+    async fn yuque_edit_document(
+        &self,
+        Parameters(args): Parameters<update::EditRequest>,
+    ) -> CallToolResult {
+        execute(true, self.allow_write, move || update::apply_edit(args)).await
     }
 }
 

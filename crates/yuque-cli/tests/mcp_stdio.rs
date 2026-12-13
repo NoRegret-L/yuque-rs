@@ -187,15 +187,26 @@ fn cli_and_mcp_reject_the_same_invalid_edit_before_network() {
         "operations":[{"op":"delete","target":{"id":"a"}}]
     });
     let mut child = Command::new(env!("CARGO_BIN_EXE_yuque"))
-        .args(["doc","edit","1","2","--stdin","--apply","--json"])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
-        .spawn().unwrap();
-    child.stdin.take().unwrap().write_all(request.to_string().as_bytes()).unwrap();
+        .args(["doc", "edit", "1", "2", "--stdin", "--apply", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(request.to_string().as_bytes())
+        .unwrap();
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let mut server = Server::start(true);
     server.initialize();
     let result = server.call(3, "yuque_edit_document", request);
     rejected(&result);
-    assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), result["structuredContent"]["message"].as_str().unwrap());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr).trim(),
+        result["structuredContent"]["message"].as_str().unwrap()
+    );
 }

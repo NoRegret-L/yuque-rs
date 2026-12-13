@@ -82,26 +82,18 @@ Windows CI covers existing backup preservation, local Lake input rejection, unce
 
 For automation, successful JSON is written to stdout; errors are written to stderr with a nonzero exit status. A write-related error does not establish that no remote mutation occurred. Inspect the document and backup before any retry. P4 targets full document editing through an embedded Rust MCP server; no separate MCP binary or updater. Do not pass cookies to MCP or expose credentials in tool results.
 
-## P4 embedded MCP (development)
+## P4.1 native MCP (development)
 
-`yuque mcp` starts a local stdio server in the same executable, using the official Rust rmcp SDK. It dispatches argument arrays to the current executable without a shell. Protocol stdout is isolated from CLI output.
+Start with `yuque mcp` for reads or `yuque mcp --allow-write` for explicitly approved writes. CLI syntax is unchanged. MCP now exposes semantic tools rather than command arrays and invokes the shared core in the same process on blocking workers.
 
-Read tools support existing JSON queries and `doc prepare <book> <doc> --json`, which returns checked native Lake bytes, document identity, draft version and SHA256. The write route is explicitly enabled by `yuque mcp --allow-write`; configure the client to request human approval for every write. The flag is a local opt-in, not proof of per-call approval. The write route supports Markdown creation and bound Lake batches through bounded stdin, not arbitrary filesystem paths. `doc prepare` includes node paths, IDs, hashes and byte ranges when the XML-compatible subset parses; otherwise nodes is null. `doc edit BOOK DOC --stdin --apply --json` accepts a JSON object with book_id, doc_id, draft_version, body_sha256 and operations. Operations are replace, insert_before, delete and move_before; targets are {id} or {path,sha256}. Only supported plain top-level blocks can be changed. Backups and document locks are stored in `.yuque-rs` under LOCALAPPDATA on Windows or HOME on Unix. Windows permissions inherit the user directory ACL; Unix requires private directory permissions. Both CLI apply and MCP edit acquire the same per-document OS lock. Restore is available only through the local CLI: first run `doc prepare`, then `doc restore BOOK DOC --from BACKUP --expect-version N --expect-sha256 HASH --apply --json`. It checks the current revision, validates the backup identity and Lake consistency, writes a fresh pre-restore backup, and reuses the normal verified update transaction. Restore is deliberately not exposed over MCP because it accepts a filesystem path. Remote atomicity remains unverified; use disposable documents without concurrent editors. Never automatically retry uncertain writes.
+Tools: yuque_get_user, yuque_auth_status, yuque_list_books, yuque_get_book, yuque_get_toc, yuque_list_documents, yuque_search_documents, yuque_get_document, yuque_prepare_document, yuque_create_document, yuque_edit_document.
 
-Example client configuration (manual):
+Create accepts book_id, title and markdown. Edit accepts book_id, doc_id, draft_version, body_sha256 and operations from a fresh prepare result. Targets are {id} or {path,sha256}; operations are replace, insert_before, delete and move_before. Existing Lake subset, backup and version safeguards remain. Restore remains local CLI only. Restart the MCP client after upgrading; the old yuque_read and yuque_write tools are removed. Configure explicit approval of every write. Never automatically retry uncertain writes.
+
+Zed configuration:
 
 ```json
-{"mcpServers":{"yuque":{"command":"yuque","args":["mcp","--allow-write"]}}}
+{"context_servers":{"yuque":{"command":"yuque","args":["mcp","--allow-write"]}}}
 ```
 
-Architecture reference: [OfficeCLI McpServer.cs](https://github.com/iOfficeAI/OfficeCLI/blob/main/src/officecli/McpServer.cs).
-
-## Automated previews
-
-Pushes to the maintainer's preview/* branches run Windows CI and publish the exact tested executable to a GitHub prerelease and the main Scoop bucket automatically. Preview versions use the workspace version and CI run number (numbers may skip). Other PRs do not publish; stable releases retain their explicit tag workflow. A failed check prevents publishing, and a newer or stable bucket version cannot be downgraded by a preview. Publication uses a separate lightweight job and no second Rust build.
-
-## Development
-
-Use the committed Cargo.lock and run cargo fmt --all, Clippy and workspace tests. Before pushing, run cargo fmt --all -- --check. Current CI and binary distribution target Windows x64 only. macOS and Linux builds and native credential-store validation are paused; portable source code is retained. In PowerShell, invoke a downloaded executable as `.\yuque.exe` unless it is on PATH. No stable release yet; document updates are experimental.
-
-License selection pending maintainer decision.
+Real-account Lake edit and restore, Windows ACL enforcement and upstream atomicity remain unverified.

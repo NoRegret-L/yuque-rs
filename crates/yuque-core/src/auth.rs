@@ -10,6 +10,18 @@ pub enum Session {
 }
 
 impl Session {
+    pub fn json(self) -> serde_json::Value {
+        serde_json::json!({"state": self.as_str()})
+    }
+
+    pub fn exit_code(self) -> u8 {
+        match self {
+            Self::Authenticated => 0,
+            Self::Unauthenticated => 3,
+            Self::Indeterminate => 1,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Authenticated => "authenticated",

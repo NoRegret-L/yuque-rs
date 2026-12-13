@@ -199,7 +199,7 @@ fn main() -> ExitCode {
                 }
             };
             if args.last() == Some(&"--json") {
-                println!("{{\"state\":\"{}\"}}", state.as_str());
+                println!("{}", state.json());
             } else {
                 println!("{}", state.as_str());
             }
@@ -210,11 +210,7 @@ fn main() -> ExitCode {
                     ExitCode::from(1)
                 };
             }
-            return match state {
-                Session::Authenticated => ExitCode::SUCCESS,
-                Session::Unauthenticated => ExitCode::from(3),
-                Session::Indeterminate => ExitCode::from(1),
-            };
+            return ExitCode::from(state.exit_code());
         }
         _ => {
             eprintln!("Invalid arguments. Run yuque --help.");

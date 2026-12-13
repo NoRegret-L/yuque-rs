@@ -206,3 +206,24 @@ fn cli_and_mcp_reject_the_same_invalid_edit_before_network() {
         result["structuredContent"]["message"].as_str().unwrap()
     );
 }
+
+#[test]
+fn cli_and_mcp_reject_invalid_search_consistently() {
+    let output = Command::new(env!("CARGO_BIN_EXE_yuque"))
+        .args(["search", "is:public", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let mut server = Server::start(false);
+    server.initialize();
+    let result = server.call(
+        3,
+        "yuque_search_documents",
+        json!({"query": "is:public"}),
+    );
+    rejected(&result);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr).trim(),
+        result["structuredContent"]["message"].as_str().unwrap()
+    );
+}

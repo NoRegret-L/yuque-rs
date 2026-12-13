@@ -62,7 +62,7 @@ impl Yuque {
     async fn yuque_auth_status(&self) -> CallToolResult {
         execute(false, false, || {
             let state = auth::check(auth::Action::Status)?;
-            Ok(json!({"state":state.as_str()}))
+            Ok(state.json())
         })
         .await
     }

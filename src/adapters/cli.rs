@@ -1,26 +1,14 @@
-use std::{env, io, path::Path, process::ExitCode};
-use super::mcp;
+use std::{io, path::Path, process::ExitCode};
 use yuque_rs::core::auth::{self, Session};
 use yuque_rs::core::read::{self, GetDocument, ListDocuments, Query, Search, SearchScope};
 use yuque_rs::core::{backup, update, write};
 
 const HELP: &str = "Usage: yuque <COMMAND>\n\nCommands:\n  doctor             Check OS credential store\n  mcp [--allow-write] Start stdio MCP server\n  doc prepare <book> <id> --json Read checked Lake revision\n  doc edit <book> <id> --stdin --apply --json Apply a bound Lake edit batch\n  doc restore <book> <id> --from <backup> --expect-version <n> --expect-sha256 <hash> --apply --json Restore a checked snapshot\n  doc restore <book> <id> --backup-id <id> --expect-version <n> --expect-sha256 <hash> --apply --json Restore a managed backup\n  doc create <book> --title <title> --stdin --json Create Markdown from stdin\n  auth login         Enter Cookie securely\n  auth status        Verify session online\n  auth logout        Remove local credential\n  auth status --json Print session state as JSON\n  user me --json     Read current user\n  book list --json   List personal books\n  book get <id> --json    Read personal book metadata\n  book toc <id> --json    Read catalog nodes\n  doc list <book> [--check] --json  List returned document summaries\n  doc get <book> <id> [--markdown] --json Read document content\n  doc update <book> <id> --lake <path> --backup <path> [--apply] --json Replace Lake content\n  doc backup <book> <id> --out <path> --json Save document snapshot\n  doc verify <book> <id> --title <title> --file <path> --json Verify existing Markdown\n  doc create <book> --title <title> --file <path> --json Create Markdown document\n  search <query> [--scope related|public] [--page <n>] --json Search documents\n  help               Print help\n\nOptions:\n  -h, --help         Print help\n  -V, --version      Print version";
 
-pub(super) fn run() -> ExitCode {
-    let args: Vec<_> = env::args().skip(1).collect();
-    let args: Vec<_> = args.iter().map(String::as_str).collect();
-    match args.as_slice() {
+pub(super) fn run(args: &[&str]) -> ExitCode {
+    match args {
         [] | ["help" | "-h" | "--help"] => println!("{HELP}"),
         ["-V" | "--version"] => println!("yuque {}", env!("CARGO_PKG_VERSION")),
-        ["mcp"] | ["mcp", "--allow-write"] => {
-            return match mcp::run(args.len() == 2) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("MCP service failed: {error}");
-                    ExitCode::from(1)
-                }
-            };
-        }
         [
             "doc",
             "restore",

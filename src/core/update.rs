@@ -812,7 +812,7 @@ mod tests {
     }
 
     #[test]
-    fn lock_child_process_holds_files::document_lock() {
+    fn lock_child_process_holds_document_lock() {
         let Ok(dir) = std::env::var("YUQUE_LOCK_TEST_DIR") else {
             return;
         };

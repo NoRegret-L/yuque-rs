@@ -2653,27 +2653,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "yuque-cli"
-version = "0.1.0"
-dependencies = [
- "rmcp",
- "serde",
- "serde_json",
- "tokio",
- "yuque-core",
-]
-
-[[package]]
-name = "yuque-core"
+name = "yuque-rs"
 version = "0.1.0"
 dependencies = [
  "keyring",
  "pulldown-cmark",
  "reqwest",
+ "rmcp",
  "roxmltree",
  "rpassword",
+ "schemars",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tokio",
 ]
 
 [[package]]

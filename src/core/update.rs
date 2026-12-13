@@ -1,12 +1,17 @@
 //! Experimental native Lake replacement with explicit preflight and backup.
-use crate::{auth, backup, http, lake, read, write};
+use super::{
+    Core, backup,
+    input::{MAX_BODY_BYTES, load_reader},
+    lake,
+    ports::Route,
+    read,
+};
+use crate::contract::{EditRequest, RestoreRequest};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use std::{
-    fs::{self, File, OpenOptions},
     io::{self, Read},
-    path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    path::Path,
 };
 
 fn invalid(message: &str) -> io::Error {
@@ -98,143 +103,108 @@ fn prepared(snapshot: &Value, book: u64, doc: u64) -> io::Result<Value> {
     }))
 }
 
-pub fn prepare(book: u64, doc: u64) -> io::Result<String> {
+pub fn prepare(core: &Core<'_>, book: u64, doc: u64) -> io::Result<Value> {
     if book == 0 || doc == 0 {
         return Err(invalid("Expected positive resource IDs"));
     }
-    let cookie = auth::stored_cookie()?;
-    let snapshot = backup::capture(&cookie, book, doc)?;
-    Ok(prepared(&snapshot, book, doc)?.to_string())
+    let cookie = core.stored_cookie()?;
+    let snapshot = backup::capture(core, &cookie, book, doc)?;
+    prepared(&snapshot, book, doc)
 }
 
-// Stable per-user storage; no AI-supplied filesystem paths.
-fn state_dir() -> io::Result<PathBuf> {
-    #[cfg(windows)]
-    let base = std::env::var_os("LOCALAPPDATA");
-    #[cfg(not(windows))]
-    let base = std::env::var_os("HOME");
-    let base = base
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute() && path.is_dir())
-        .ok_or_else(|| invalid("Missing private user data directory"))?;
-    let path = base.join(".yuque-rs");
-    #[cfg(unix)]
-    let builder = {
-        use std::os::unix::fs::DirBuilderExt;
-        let mut builder = fs::DirBuilder::new();
-        builder.mode(0o700);
-        builder
-    };
-    #[cfg(not(unix))]
-    let builder = fs::DirBuilder::new();
-    match builder.create(&path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error),
-    }
-    let metadata = fs::symlink_metadata(&path)?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(invalid("Unsafe user data directory"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o077 != 0 {
-            return Err(invalid("User data directory is not private"));
+impl EditRequest {
+    pub fn validate(&self) -> io::Result<()> {
+        if self.book_id == 0
+            || self.doc_id == 0
+            || self.body_sha256.len() != 64
+            || !self
+                .body_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+            || self.operations.is_empty()
+        {
+            return Err(invalid("Invalid Lake edit request or document identity"));
         }
+        // Count the actual wire representation without allocating a second JSON buffer.
+        let mut budget = InputBudget(MAX_BODY_BYTES);
+        serde_json::to_writer(&mut budget, self)
+            .map_err(|_| invalid("Document input exceeds size limit"))
     }
-    Ok(path)
 }
 
-fn document_lock(dir: &Path, book: u64, doc: u64) -> io::Result<File> {
-    let path = dir.join(format!("document-{book}-{doc}.lock"));
-    if fs::symlink_metadata(&path).is_ok_and(|meta| !meta.is_file()) {
-        return Err(invalid("Unsafe document lock"));
+struct InputBudget(u64);
+
+impl io::Write for InputBudget {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_sub(bytes.len() as u64)
+            .ok_or_else(|| invalid("Document input exceeds size limit"))?;
+        Ok(bytes.len())
     }
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn bound_edit(snapshot: &Value, book: u64, doc: u64, request: &EditRequest) -> io::Result<String> {
+    if request.book_id != book
+        || request.doc_id != doc
+        || snapshot["book_id"].as_u64() != Some(book)
+        || snapshot["doc_id"].as_u64() != Some(doc)
+        || plan(snapshot)? != request.draft_version
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        return Err(invalid("Stale or mismatched document revision"));
     }
-    let file = options.open(path)?;
-    file.try_lock()
-        .map_err(|_| invalid("Document is locked by another local operation"))?;
-    Ok(file)
-}
-
-fn bound_edit(snapshot: &Value, book: u64, doc: u64, request: &Value) -> io::Result<String> {
-    let current = prepared(snapshot, book, doc)?;
-    for key in ["book_id", "doc_id", "draft_version", "body_sha256"] {
-        if current[key] != request[key] {
-            return Err(invalid("Stale or mismatched document revision"));
-        }
-    }
-    if snapshot["book_id"].as_u64() != Some(book) || snapshot["doc_id"].as_u64() != Some(doc) {
-        return Err(invalid("Snapshot identity mismatch"));
-    }
-    let body = current["lake"]
+    let body = snapshot["edit"]["body_asl"]
         .as_str()
         .ok_or_else(|| invalid("Missing Lake"))?;
-    let hash = request["body_sha256"]
-        .as_str()
-        .ok_or_else(|| invalid("Missing hash"))?;
-    lake::edit(body, hash, &lake::operations(&request["operations"])?)
+    validate_body(body)?;
+    lake::edit(body, &request.body_sha256, &request.operations)
 }
 
-fn edit_request(book: u64, doc: u64, reader: impl Read) -> io::Result<Value> {
-    let request: Value = serde_json::from_str(&write::load_reader(reader)?)
+fn edit_request(book: u64, doc: u64, reader: impl Read) -> io::Result<EditRequest> {
+    let request: EditRequest = serde_json::from_str(&load_reader(reader)?)
         .map_err(|_| invalid("Expected Lake edit JSON"))?;
-    let expected = [
-        "book_id",
-        "doc_id",
-        "draft_version",
-        "body_sha256",
-        "operations",
-    ];
-    if book == 0
-        || doc == 0
-        || !request.as_object().is_some_and(|object| {
-            object.len() == expected.len() && expected.iter().all(|key| object.contains_key(*key))
-        })
-        || request["book_id"].as_u64() != Some(book)
-        || request["doc_id"].as_u64() != Some(doc)
-        || request["draft_version"].as_u64().is_none()
-        || !request["body_sha256"].as_str().is_some_and(|hash| {
-            hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
-        || lake::operations(&request["operations"])?.is_empty()
-    {
+    if request.book_id != book || request.doc_id != doc {
         return Err(invalid("Invalid Lake edit request or document identity"));
     }
     Ok(request)
 }
 
-pub fn edit_from_reader(book: u64, doc: u64, reader: impl Read) -> io::Result<String> {
-    let request = edit_request(book, doc, reader)?;
-    let dir = state_dir()?;
-    let _lock = document_lock(&dir, book, doc)?;
-    let cookie = auth::stored_cookie()?;
-    let snapshot = backup::capture(&cookie, book, doc)?;
+pub fn edit_from_reader(
+    core: &Core<'_>,
+    book: u64,
+    doc: u64,
+    reader: impl Read,
+) -> io::Result<Value> {
+    apply_edit(core, edit_request(book, doc, reader)?)
+}
+
+pub fn apply_edit(core: &Core<'_>, request: EditRequest) -> io::Result<Value> {
+    request.validate()?;
+    let book = request.book_id;
+    let doc = request.doc_id;
+    let dir = core.storage.state_dir()?;
+    let _lock = core.storage.lock(&dir, book, doc)?;
+    let cookie = core.stored_cookie()?;
+    let snapshot = backup::capture(core, &cookie, book, doc)?;
     let body = bound_edit(&snapshot, book, doc, &request)?;
     let version = plan(&snapshot)?;
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(io::Error::other)?
-        .as_nanos();
-    let backup_path = dir.join(format!(
-        "backup-{book}-{doc}-{stamp}-{}.json",
-        std::process::id()
-    ));
+    let backup_id = core.storage.new_backup_id(book, doc)?;
+    let backup_path = dir.join(&backup_id);
     let mut remote = RemoteUpdate {
+        core,
         cookie: &cookie,
         book,
         doc,
         backup_path: &backup_path,
     };
     apply_update(&mut remote, &snapshot, &body, doc, version)?;
-    Ok(json!({"book_id":book,"doc_id":doc,"verified":true,"backup":backup_path}).to_string())
+    Ok(
+        json!({"book_id":book,"doc_id":doc,"verified":true,"backup":backup_path,"backup_id":backup_id}),
+    )
 }
 
 fn expected_revision(
@@ -244,9 +214,12 @@ fn expected_revision(
     version: u64,
     hash: &str,
 ) -> io::Result<()> {
-    let current = prepared(snapshot, book, doc)?;
-    if current["draft_version"].as_u64() != Some(version)
-        || current["body_sha256"].as_str() != Some(hash)
+    if snapshot["book_id"].as_u64() != Some(book)
+        || snapshot["doc_id"].as_u64() != Some(doc)
+        || plan(snapshot)? != version
+        || !snapshot["edit"]["body_asl"]
+            .as_str()
+            .is_some_and(|body| lake::digest(body) == hash)
     {
         return Err(invalid(
             "Stale document revision; prepare again before retrying",
@@ -259,68 +232,97 @@ fn restore_body(snapshot: &Value, book: u64, doc: u64) -> io::Result<&str> {
     if snapshot["schema_version"].as_u64() != Some(1)
         || snapshot["book_id"].as_u64() != Some(book)
         || snapshot["doc_id"].as_u64() != Some(doc)
+        || snapshot["published"]["id"].as_u64() != Some(doc)
+        || snapshot["edit"]["id"].as_u64() != Some(doc)
+        || snapshot["published"]["format"] != "lake"
     {
         return Err(invalid("Backup identity or schema mismatch"));
     }
     plan(snapshot)?;
-    let edit = &snapshot["edit"];
-    if edit["format"] != "lake" {
-        return Err(invalid("Backup is not a Lake document"));
-    }
-    let body = edit["body_asl"]
+    let body = snapshot["edit"]["body_asl"]
         .as_str()
-        .filter(|body| !body.is_empty())
         .ok_or_else(|| invalid("Backup has no Lake body"))?;
-    if edit["body_draft_asl"].as_str() != Some(body) {
-        return Err(invalid("Backup contains divergent draft content"));
+    if body.len() as u64 > MAX_BODY_BYTES {
+        return Err(invalid("Backup Lake body exceeds size limit"));
     }
     validate_body(body)?;
     Ok(body)
 }
 
-/// Restore a previously created snapshot, guarded by the caller's current revision.
+fn validate_restore_revision(book: u64, doc: u64, hash: &str) -> io::Result<()> {
+    if book == 0
+        || doc == 0
+        || hash.len() != 64
+        || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(invalid("Invalid restore identity or revision"));
+    }
+    Ok(())
+}
+
+fn managed_backup_name(book: u64, doc: u64, id: &str) -> io::Result<&str> {
+    let prefix = format!("backup-{book}-{doc}-");
+    let suffix = id
+        .strip_prefix(&prefix)
+        .and_then(|value| value.strip_suffix(".json"))
+        .ok_or_else(|| invalid("Invalid managed backup ID"))?;
+    let (stamp, pid) = suffix
+        .split_once('-')
+        .ok_or_else(|| invalid("Invalid managed backup ID"))?;
+    if stamp.is_empty()
+        || pid.is_empty()
+        || !stamp.bytes().all(|byte| byte.is_ascii_digit())
+        || !pid.bytes().all(|byte| byte.is_ascii_digit())
+        || stamp.parse::<u128>().is_err()
+        || pid.parse::<u32>().is_err()
+    {
+        return Err(invalid("Invalid managed backup ID"));
+    }
+    Ok(id)
+}
+
+pub fn restore_managed(core: &Core<'_>, request: RestoreRequest) -> io::Result<Value> {
+    validate_restore_revision(request.book_id, request.doc_id, &request.body_sha256)?;
+    let name = managed_backup_name(request.book_id, request.doc_id, &request.backup_id)?;
+    let path = core.storage.state_dir()?.join(name);
+    restore_from_path(
+        core,
+        request.book_id,
+        request.doc_id,
+        &path,
+        request.draft_version,
+        &request.body_sha256,
+    )
+}
+
+/// Restore a checked snapshot. Only the local CLI may supply an explicit path.
 pub fn restore_from_path(
+    core: &Core<'_>,
     book: u64,
     doc: u64,
     path: &Path,
     expected_version: u64,
     expected_hash: &str,
-) -> io::Result<String> {
-    if book == 0
-        || doc == 0
-        || expected_hash.len() != 64
-        || !expected_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
-        return Err(invalid("Invalid restore identity or revision"));
-    }
-    let dir = state_dir()?;
-    let _lock = document_lock(&dir, book, doc)?;
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 64 * 1024 * 1024
-    {
-        return Err(invalid(
-            "Backup must be a regular file no larger than 64 MiB",
-        ));
-    }
-    let saved: Value =
-        serde_json::from_slice(&fs::read(path)?).map_err(|_| invalid("Invalid backup JSON"))?;
+) -> io::Result<Value> {
+    validate_restore_revision(book, doc, expected_hash)?;
+    let dir = core.storage.state_dir()?;
+    let _lock = core.storage.lock(&dir, book, doc)?;
+    let saved = core.storage.read_backup(path)?;
     let body = restore_body(&saved, book, doc)?;
-    let cookie = auth::stored_cookie()?;
-    let current = backup::capture(&cookie, book, doc)?;
+    let cookie = core.stored_cookie()?;
+    let current = backup::capture(core, &cookie, book, doc)?;
     expected_revision(&current, book, doc, expected_version, expected_hash)?;
     if current["edit"]["title"] != saved["edit"]["title"] {
         return Err(invalid("Backup title differs from current document"));
     }
+    if current["edit"]["body_asl"].as_str() == Some(body) {
+        return Err(invalid("No content change"));
+    }
     let version = plan(&current)?;
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(io::Error::other)?
-        .as_nanos();
-    let backup_path = dir.join(format!(
-        "backup-before-restore-{book}-{doc}-{stamp}-{}.json",
-        std::process::id()
-    ));
+    let backup_id = core.storage.new_backup_id(book, doc)?;
+    let backup_path = dir.join(&backup_id);
     let mut remote = RemoteUpdate {
+        core,
         cookie: &cookie,
         book,
         doc,
@@ -332,45 +334,49 @@ pub fn restore_from_path(
         "doc_id":doc,
         "restored":true,
         "verified":true,
-        "pre_restore_backup":backup_path
-    })
-    .to_string())
+        "pre_restore_backup":backup_path,
+        "backup_id":backup_id
+    }))
 }
 
 pub fn update(
+    core: &Core<'_>,
     book: u64,
     doc: u64,
     path: &Path,
     backup_path: &Path,
     apply: bool,
-) -> io::Result<String> {
-    if book == 0 || doc == 0 || backup_path.try_exists()? {
+) -> io::Result<Value> {
+    if book == 0 || doc == 0 || core.storage.exists(backup_path)? {
         return Err(invalid("Expected positive IDs and a new backup path"));
     }
-    let body = write::load(path)?;
+    let body = core.storage.load(path)?;
     validate_body(&body)?;
     let _lock = if apply {
-        Some(document_lock(&state_dir()?, book, doc)?)
+        Some(core.storage.lock(&core.storage.state_dir()?, book, doc)?)
     } else {
         None
     };
-    let cookie = auth::stored_cookie()?;
-    let snapshot = backup::capture(&cookie, book, doc)?;
+    let cookie = core.stored_cookie()?;
+    let snapshot = backup::capture(core, &cookie, book, doc)?;
     let version = plan(&snapshot)?;
     if !apply {
-        return Ok(json!({"book_id":book,"doc_id":doc,"draft_version":version,"dry_run":true,"changed":snapshot["edit"]["body_asl"].as_str()!=Some(&body)}).to_string());
+        return Ok(
+            json!({"book_id":book,"doc_id":doc,"draft_version":version,"dry_run":true,"changed":snapshot["edit"]["body_asl"].as_str()!=Some(&body)}),
+        );
     }
     if snapshot["edit"]["body_asl"].as_str() == Some(&body) {
         return Err(invalid("No content change"));
     }
     let mut remote = RemoteUpdate {
+        core,
         cookie: &cookie,
         book,
         doc,
         backup_path,
     };
     apply_update(&mut remote, &snapshot, &body, doc, version)?;
-    Ok(json!({"book_id":book,"doc_id":doc,"verified":true}).to_string())
+    Ok(json!({"book_id":book,"doc_id":doc,"verified":true}))
 }
 
 trait UpdateIo {
@@ -383,6 +389,7 @@ trait UpdateIo {
 }
 
 struct RemoteUpdate<'a> {
+    core: &'a Core<'a>,
     cookie: &'a str,
     book: u64,
     doc: u64,
@@ -391,29 +398,37 @@ struct RemoteUpdate<'a> {
 
 impl UpdateIo for RemoteUpdate<'_> {
     fn persist(&mut self, snapshot: &Value) -> io::Result<()> {
-        backup::persist(self.backup_path, &serde_json::to_vec(snapshot)?)
+        self.core
+            .storage
+            .persist(self.backup_path, &serde_json::to_vec(snapshot)?)
     }
 
     fn capture(&mut self) -> io::Result<Value> {
-        backup::capture(self.cookie, self.book, self.doc)
+        backup::capture(self.core, self.cookie, self.book, self.doc)
     }
 
     fn save(&mut self, payload: &Value) -> io::Result<StatusCode> {
-        http::save_lake(self.cookie, self.doc, payload).map(|(status, _)| status)
+        self.core
+            .transport
+            .save_lake(self.cookie, self.doc, payload)
+            .map(|(status, _)| status)
     }
 
     fn edit(&mut self) -> io::Result<Value> {
-        backup::edit(self.cookie, self.book, self.doc)
+        backup::edit(self.core, self.cookie, self.book, self.doc)
     }
 
     fn publish(&mut self) -> io::Result<StatusCode> {
-        http::publish(self.cookie, self.doc).map(|(status, _)| status)
+        self.core
+            .transport
+            .publish(self.cookie, self.doc)
+            .map(|(status, _)| status)
     }
 
     fn published(&mut self) -> io::Result<Value> {
-        let (status, response) = http::get(
+        let (status, response) = self.core.transport.get(
             self.cookie,
-            http::Route::Doc {
+            Route::Doc {
                 book: self.book,
                 doc: self.doc,
             },
@@ -664,7 +679,13 @@ mod tests {
             "operations":[{"op":"replace","target":{"id":"a"},"fragment":"<p id='a'>B</p>"}]
         });
         assert_eq!(
-            bound_edit(&snapshot, 2, 7, &request).unwrap(),
+            bound_edit(
+                &snapshot,
+                2,
+                7,
+                &serde_json::from_value(request.clone()).unwrap()
+            )
+            .unwrap(),
             "<!doctype lake><p id='a'>B</p><card name='image'/>"
         );
         for (key, wrong) in [
@@ -674,7 +695,15 @@ mod tests {
             ("body_sha256", json!("stale")),
         ] {
             let previous = std::mem::replace(&mut request[key], wrong);
-            assert!(bound_edit(&snapshot, 2, 7, &request).is_err());
+            assert!(
+                bound_edit(
+                    &snapshot,
+                    2,
+                    7,
+                    &serde_json::from_value(request.clone()).unwrap()
+                )
+                .is_err()
+            );
             request[key] = previous;
         }
         assert!(edit_request(2, 8, request.to_string().as_bytes()).is_err());
@@ -685,13 +714,16 @@ mod tests {
         let body = "<!doctype lake><p>old</p>";
         let snapshot = json!({
             "schema_version":1,"book_id":2,"doc_id":7,
-            "published":{"title":"Example","format":"lake","content":body},
-            "edit":{"title":"Example","format":"lake","draft_version":3,
+            "published":{"id":7,"title":"Example","format":"lake","content":body},
+            "edit":{"id":7,"title":"Example","format":"lake","draft_version":3,
                 "body_asl":body,"body_draft_asl":body}
         });
         assert_eq!(restore_body(&snapshot, 2, 7).unwrap(), body);
         assert!(restore_body(&snapshot, 3, 7).is_err());
         assert!(restore_body(&snapshot, 2, 8).is_err());
+        let mut wrong_id = snapshot.clone();
+        wrong_id["edit"]["id"] = json!(8);
+        assert!(restore_body(&wrong_id, 2, 7).is_err());
         let mut divergent = snapshot.clone();
         divergent["edit"]["body_draft_asl"] = json!("different");
         assert!(restore_body(&divergent, 2, 7).is_err());
@@ -704,6 +736,7 @@ mod tests {
     fn restore_requires_exact_current_revision() {
         let body = "<!doctype lake><p>current</p>";
         let snapshot = json!({
+            "book_id":2,"doc_id":7,
             "published":{"title":"Example","format":"lake","content":body},
             "edit":{"title":"Example","format":"lake","draft_version":4,
                 "body_asl":body,"body_draft_asl":body}
@@ -715,58 +748,18 @@ mod tests {
     }
 
     #[test]
-    fn document_lock_is_exclusive_across_processes() {
-        use std::{
-            process::Command,
-            thread,
-            time::{Duration, Instant},
-        };
-        let dir = std::env::temp_dir().join(format!("yuque-lock-{}-{}", std::process::id(), 7));
-        fs::create_dir_all(&dir).unwrap();
-        let ready = dir.join("ready");
-        let release = dir.join("release");
-        let mut child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "update::tests::lock_child_process_holds_document_lock",
-                "--nocapture",
-            ])
-            .env("YUQUE_LOCK_TEST_DIR", &dir)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !ready.exists() && Instant::now() < deadline && child.try_wait().unwrap().is_none() {
-            thread::sleep(Duration::from_millis(10));
+    fn managed_backup_ids_are_document_bound_and_never_paths() {
+        assert!(managed_backup_name(2, 7, "backup-2-7-123-456.json").is_ok());
+        for id in [
+            "../backup-2-7-123-456.json",
+            "backup-2-8-123-456.json",
+            "backup-2-7-../x.json",
+            "backup-2-7-123-456.json/other",
+            "backup-2-7-123-456.json:stream",
+            "backup-2-7-123-456-789.json",
+        ] {
+            assert!(managed_backup_name(2, 7, id).is_err(), "{id}");
         }
-        assert!(
-            ready.exists(),
-            "child process did not acquire document lock"
-        );
-        assert!(document_lock(&dir, 2, 7).is_err());
-        fs::write(&release, b"release").unwrap();
-        assert!(child.wait().unwrap().success());
-        assert!(document_lock(&dir, 2, 7).is_ok());
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn lock_child_process_holds_document_lock() {
-        let Ok(dir) = std::env::var("YUQUE_LOCK_TEST_DIR") else {
-            return;
-        };
-        let dir = PathBuf::from(dir);
-        let _lock = document_lock(&dir, 2, 7).unwrap();
-        fs::write(dir.join("ready"), b"ready").unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !dir.join("release").exists() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(
-            dir.join("release").exists(),
-            "parent did not release lock test"
-        );
     }
 
     #[test]

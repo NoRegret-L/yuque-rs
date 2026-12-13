@@ -187,3 +187,79 @@ fn p4_stdin_creation_and_prepare_validate_before_network() {
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
 }
+
+#[test]
+fn machine_contract_rejects_invalid_requests_and_unapproved_writes() {
+    use serde_json::{Value, json};
+    use std::{io::Write, process::Stdio};
+
+    for (request, message) in [
+        (
+            json!({"operation":"get_book","arguments":{"book_id":0}}),
+            "Expected positive numeric resource IDs",
+        ),
+        (
+            json!({"operation":"create_document","arguments":{"book_id":1,"title":"Example","markdown":"text"}}),
+            "Writes require --apply",
+        ),
+        (
+            json!({"operation":"auth_login"}),
+            "Invalid machine request JSON",
+        ),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_yuque"))
+            .args(["call", "--stdin", "--json"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(request.to_string().as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stderr.is_empty());
+        let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(response["state"], "rejected");
+        assert!(response["message"].as_str().unwrap().contains(message));
+    }
+    let schema = run(&["schema", "--json"]);
+    assert!(schema.status.success());
+    assert!(serde_json::from_slice::<Value>(&schema.stdout).is_ok());
+}
+
+#[test]
+fn machine_rejects_unknown_fields_and_multiple_requests() {
+    use std::{io::Write, process::Stdio};
+
+    for input in [
+        r#"{"operation":"get_book","arguments":{"book_id":0,"cookie":"unused"}}"#,
+        r#"{"operation":"get_book","arguments":{"book_id":0},"path":"outside.json"}"#,
+        r#"{"operation":"get_user"} {"operation":"get_user"}"#,
+        r#"{"operation":"restore_document","arguments":{"book_id":1,"doc_id":2,"path":"outside.json"}}"#,
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_yuque"))
+            .args(["call", "--stdin", "--apply", "--json"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stderr.is_empty());
+        let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(response["state"], "rejected");
+        assert_eq!(response["message"], "Invalid machine request JSON");
+    }
+}

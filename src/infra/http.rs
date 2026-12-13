@@ -1,3 +1,4 @@
+use crate::core::ports::Route;
 use reqwest::{
     Method, StatusCode,
     blocking::Client,
@@ -7,23 +8,12 @@ use reqwest::{
 use serde_json::Value;
 use std::{
     io::{self, Read},
+    sync::OnceLock,
     time::Duration,
 };
 
 // Explicit resource budget, not a document-format or pagination assumption.
 const MAX_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
-
-#[derive(Clone, Copy)]
-pub(crate) enum Route<'a> {
-    User,
-    Books,
-    Search { query: &'a str, page: u64 },
-    Toc(u64),
-    Docs(u64),
-    Doc { book: u64, doc: u64 },
-    Markdown { book: u64, doc: u64 },
-    Edit { book: u64, doc: u64 },
-}
 
 impl Route<'_> {
     fn url(self) -> String {
@@ -93,14 +83,19 @@ pub(crate) fn get(cookie: &str, route: Route<'_>) -> io::Result<(StatusCode, Opt
 }
 
 fn client() -> io::Result<Client> {
-    Client::builder()
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = Client::builder()
         .redirect(Policy::none())
         .retry(reqwest::retry::never())
         .https_only(true)
         .no_proxy()
         .timeout(Duration::from_secs(30))
         .build()
-        .map_err(|_| io::Error::other("HTTP client unavailable"))
+        .map_err(|_| io::Error::other("HTTP client unavailable"))?;
+    Ok(CLIENT.get_or_init(|| client).clone())
 }
 
 fn csrf(cookie: &str) -> io::Result<HeaderValue> {
@@ -199,6 +194,14 @@ fn bounded_json(reader: impl Read, limit: u64) -> io::Result<Option<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cookie_rejects_header_injection() {
+        for invalid in ["", " ", "invalid", "a=b\r\nX-Test: bad"] {
+            assert!(cookie_header(invalid).is_err());
+        }
+        assert!(cookie_header("a=b; c=d").unwrap().is_sensitive());
+    }
 
     #[test]
     fn csrf_requires_single_nonempty_cookie() {

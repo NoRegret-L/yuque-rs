@@ -1,16 +1,12 @@
-use crate::{
+use super::{
+    Core,
     auth::{self, Session},
-    http::{self, Route},
+    ports::Route,
 };
+use crate::contract::{GetDocument, ListDocuments, Search, SearchScope};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, io};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SearchScope {
-    Related,
-    Public,
-}
 
 impl SearchScope {
     pub fn as_str(self) -> &'static str {
@@ -33,6 +29,47 @@ impl SearchScope {
             ));
         }
         Ok(format!("{query} is:{}", self.as_str()))
+    }
+}
+
+impl ListDocuments {
+    pub fn execute(&self, core: &Core<'_>) -> io::Result<Value> {
+        let query = if self.check_catalog {
+            Query::DocsCheck(self.book_id)
+        } else {
+            Query::Docs(self.book_id)
+        };
+        execute(core, query)
+    }
+}
+
+impl GetDocument {
+    pub fn execute(&self, core: &Core<'_>) -> io::Result<Value> {
+        let query = if self.markdown {
+            Query::Markdown {
+                book: self.book_id,
+                doc: self.doc_id,
+            }
+        } else {
+            Query::Doc {
+                book: self.book_id,
+                doc: self.doc_id,
+            }
+        };
+        execute(core, query)
+    }
+}
+
+impl Search {
+    pub fn execute(&self, core: &Core<'_>) -> io::Result<Value> {
+        execute(
+            core,
+            Query::Search {
+                query: &self.query,
+                page: self.page.unwrap_or(1),
+                scope: self.scope,
+            },
+        )
     }
 }
 
@@ -284,12 +321,24 @@ fn coverage(list: &Value, toc: &Value) -> io::Result<Value> {
     }))
 }
 
-pub fn execute(query: Query<'_>) -> io::Result<String> {
+pub fn execute(core: &Core<'_>, query: Query<'_>) -> io::Result<Value> {
+    let valid = match query {
+        Query::Book(id) | Query::Toc(id) | Query::Docs(id) | Query::DocsCheck(id) => id > 0,
+        Query::Doc { book, doc } | Query::Markdown { book, doc } => book > 0 && doc > 0,
+        Query::Search { page, .. } => page > 0,
+        Query::User | Query::Books => true,
+    };
+    if !valid {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Expected positive numeric resource IDs",
+        ));
+    }
     let prepared = match query {
         Query::Search { query, scope, .. } => Some(scope.prepare(query)?),
         _ => None,
     };
-    let cookie = auth::stored_cookie()?;
+    let cookie = core.stored_cookie()?;
     let route = match query {
         Query::User => Route::User,
         Query::Books | Query::Book(_) => Route::Books,
@@ -302,14 +351,14 @@ pub fn execute(query: Query<'_>) -> io::Result<String> {
         Query::Doc { book, doc } => Route::Doc { book, doc },
         Query::Markdown { book, doc } => Route::Markdown { book, doc },
     };
-    let (status, body) = http::get(&cookie, route)?;
+    let (status, body) = core.transport.get(&cookie, route)?;
     let mut result = project(query, status, body.as_ref())?;
     if let Query::DocsCheck(book) = query {
-        let (status, body) = http::get(&cookie, Route::Toc(book))?;
+        let (status, body) = core.transport.get(&cookie, Route::Toc(book))?;
         let toc = project(Query::Toc(book), status, body.as_ref())?;
         result["coverage"] = coverage(&result, &toc)?;
     }
-    Ok(result.to_string())
+    Ok(result)
 }
 
 #[cfg(test)]

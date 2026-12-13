@@ -1,16 +1,18 @@
 //! Explicit, single-attempt document creation.
-use crate::{auth, http, read};
+use super::{
+    Core,
+    input::{MAX_BODY_BYTES, load_reader},
+    ports::Route,
+    read,
+};
+use crate::contract::Create;
 use pulldown_cmark::{Options, Parser, TextMergeStream};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use std::{
-    fs::File,
     io::{self, Read},
     path::Path,
 };
-
-// Bound local input as well as the existing HTTP response budget.
-pub(crate) const MAX_BODY_BYTES: u64 = 32 * 1024 * 1024;
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
@@ -33,27 +35,6 @@ fn payload(book: u64, title: &str, body: &str) -> io::Result<Value> {
         "action": "appendByDocs",
         "target_uuid": ""
     }))
-}
-
-pub(crate) fn load(path: &Path) -> io::Result<String> {
-    if !path.metadata().is_ok_and(|metadata| metadata.is_file()) {
-        return Err(invalid("Expected a regular input file"));
-    }
-    let file = File::open(path).map_err(|_| invalid("Cannot open input file"))?;
-    if !file.metadata()?.is_file() {
-        return Err(invalid("Expected a regular input file"));
-    }
-    load_reader(file)
-}
-
-pub(crate) fn load_reader(reader: impl Read) -> io::Result<String> {
-    let mut bytes = Vec::new();
-    reader.take(MAX_BODY_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_BODY_BYTES {
-        return Err(invalid("Input file exceeds size limit"));
-    }
-    let text = String::from_utf8(bytes).map_err(|_| invalid("Expected UTF-8 input"))?;
-    Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
 }
 
 fn created_id(body: Option<&Value>, book: u64) -> io::Result<u64> {
@@ -86,11 +67,17 @@ fn verify(result: &Value, title: &str, body: &str) -> bool {
             .is_some_and(|actual| equivalent(actual, body))
 }
 
-pub fn verify_existing(book: u64, doc: u64, title: &str, path: &Path) -> io::Result<String> {
-    let body = load(path)?;
+pub fn verify_existing(
+    core: &Core<'_>,
+    book: u64,
+    doc: u64,
+    title: &str,
+    path: &Path,
+) -> io::Result<Value> {
+    let body = core.storage.load(path)?;
     let _ = payload(book, title, &body)?;
-    let cookie = auth::stored_cookie()?;
-    let (status, response) = http::get(&cookie, http::Route::Markdown { book, doc })?;
+    let cookie = core.stored_cookie()?;
+    let (status, response) = core.transport.get(&cookie, Route::Markdown { book, doc })?;
     let result = read::project(
         read::Query::Markdown { book, doc },
         status,
@@ -99,21 +86,45 @@ pub fn verify_existing(book: u64, doc: u64, title: &str, path: &Path) -> io::Res
     if !verify(&result, title, &body) {
         return Err(io::Error::other("Document readback not verified"));
     }
-    Ok(json!({"book_id":book,"doc_id":doc,"verified":true}).to_string())
+    Ok(json!({"book_id":book,"doc_id":doc,"verified":true}))
 }
 
-pub fn create(book: u64, title: &str, path: &Path) -> io::Result<String> {
-    create_text(book, title, &load(path)?)
+pub fn create(core: &Core<'_>, book: u64, title: &str, path: &Path) -> io::Result<Value> {
+    Create {
+        book_id: book,
+        title: title.into(),
+        markdown: core.storage.load(path)?,
+    }
+    .execute(core)
 }
 
-pub fn create_from_reader(book: u64, title: &str, reader: impl Read) -> io::Result<String> {
-    create_text(book, title, &load_reader(reader)?)
+pub fn create_from_reader(
+    core: &Core<'_>,
+    book: u64,
+    title: &str,
+    reader: impl Read,
+) -> io::Result<Value> {
+    Create {
+        book_id: book,
+        title: title.into(),
+        markdown: load_reader(reader)?,
+    }
+    .execute(core)
 }
 
-fn create_text(book: u64, title: &str, body: &str) -> io::Result<String> {
+impl Create {
+    pub fn execute(&self, core: &Core<'_>) -> io::Result<Value> {
+        create_text(core, self.book_id, &self.title, &self.markdown)
+    }
+}
+
+fn create_text(core: &Core<'_>, book: u64, title: &str, body: &str) -> io::Result<Value> {
+    if body.len() as u64 > MAX_BODY_BYTES {
+        return Err(invalid("Input file exceeds size limit"));
+    }
     let payload = payload(book, title, body)?;
-    let cookie = auth::stored_cookie()?;
-    let (status, response) = http::create_doc(&cookie, &payload)?;
+    let cookie = core.stored_cookie()?;
+    let (status, response) = core.transport.create_doc(&cookie, &payload)?;
     if status == StatusCode::UNAUTHORIZED {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -127,8 +138,10 @@ fn create_text(book: u64, title: &str, body: &str) -> io::Result<String> {
         )));
     }
     let doc = created_id(response.as_ref(), book)?;
-    let checked =
-        http::get(&cookie, http::Route::Markdown { book, doc }).and_then(|(status, body)| {
+    let checked = core
+        .transport
+        .get(&cookie, Route::Markdown { book, doc })
+        .and_then(|(status, body)| {
             read::project(read::Query::Markdown { book, doc }, status, body.as_ref())
         });
     if !checked.is_ok_and(|result| verify(&result, title, body)) {
@@ -136,7 +149,7 @@ fn create_text(book: u64, title: &str, body: &str) -> io::Result<String> {
             "Document {doc} created; readback not verified. Do not retry creation"
         )));
     }
-    Ok(json!({"book_id":book,"doc_id":doc,"verified":true}).to_string())
+    Ok(json!({"book_id":book,"doc_id":doc,"verified":true}))
 }
 
 #[cfg(test)]

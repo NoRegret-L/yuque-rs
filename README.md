@@ -19,10 +19,10 @@ Windows x64 only for now. The release workflow builds once, packages a ZIP conta
 Sign in to Yuque yourself. Supply your own Cookie request header at the hidden terminal prompt. Do not pass it on the command line, share it, or commit it.
 
 ```sh
-cargo run --locked -p yuque-cli -- doctor
-cargo run --locked -p yuque-cli -- auth login
-cargo run --locked -p yuque-cli -- auth status --json
-cargo run --locked -p yuque-cli -- auth logout
+cargo run --locked -- doctor
+cargo run --locked -- auth login
+cargo run --locked -- auth status --json
+cargo run --locked -- auth logout
 ```
 
 The CLI verifies identity with a read-only HTTPS request to /api/mine, disables redirects and automatic proxy discovery, and stores verified credentials in the OS credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service). Linux needs an available, unlocked Secret Service. There is no plaintext fallback. Logout removes the local credential; it does not revoke the server-side session. Sign out on Yuque itself to invalidate the session where supported.
@@ -49,7 +49,7 @@ yuque doc get <book-id> <doc-id> --markdown --json
 
 These commands return only selected identity/book metadata as JSON on stdout. Errors go to stderr; exit 3 means missing or rejected credentials. Book listing represents the response of the personal-books endpoint, not a guarantee of exhaustive team or paginated results. Windows real-account validation of user and personal book listing succeeded (41 books returned). Book get selects metadata from the personal listing, not an independent detail endpoint. The unsupported namespace field has been removed. Windows real-account tests also verified book metadata, TOC, document listing and Lake content reading. Search defaults to related; use --scope public for public documents; unfiltered search is unsupported. Supply scope only through the flag, not raw is:related/is:public terms. Related cannot be combined with url: because upstream ignores the URL filter. Search returns one upstream page; total remains null when unavailable. The scope field describes the requested scope, not independently verified access permissions. doc list returns only the upstream response, with total when provided, and does not claim complete pagination. Optional doc list --check compares listed IDs with the catalog and reports missing IDs and duplicates; it does not prove that off-catalog documents are complete or fetch extra pages. Optional doc get --markdown requests upstream mode=markdown and maps the documented sourcecode string to body with body_format=markdown; format remains the original document format. Missing sourcecode is an error, not a silent raw-content fallback. Windows real-account validation confirmed Markdown retrieval; conversion fidelity for special cards is not guaranteed. HTTP JSON responses are limited to 32 MiB (explicit memory budget); oversized responses fail without returning truncated data.
 
-Web API references: [yuque-cookie-plugin](https://github.com/c-sunc6/yuque-cookie-plugin), [yuque-cli](https://pypi.org/project/yuque-cli/0.1.0/). Additional Web API route reference: [yuque-ai-mcp](https://github.com/yehuoshun/yuque-ai-mcp/tree/main/server/src/web-doc). MCP wraps CLI commands, not the HTTP layer.
+Web API references: [yuque-cookie-plugin](https://github.com/c-sunc6/yuque-cookie-plugin), [yuque-cli](https://pypi.org/project/yuque-cli/0.1.0/). Additional Web API route reference: [yuque-ai-mcp](https://github.com/yehuoshun/yuque-ai-mcp/tree/main/server/src/web-doc). MCP consumes the CLI machine interface.
 
 ## P3.1 experimental creation
 
@@ -80,15 +80,15 @@ Default is read-only preflight. Explicit --apply requires a new backup, checks t
 
 Windows CI covers existing backup preservation, local Lake input rejection, uncertain publish readback, and ordered update execution with injected failures and conflicts. The scripted transaction tests establish client-side sequencing, not server atomicity.
 
-For automation, successful JSON is written to stdout; errors are written to stderr with a nonzero exit status. A write-related error does not establish that no remote mutation occurred. Inspect the document and backup before any retry. P4 targets full document editing through an embedded Rust MCP server; no separate MCP binary or updater. Do not pass cookies to MCP or expose credentials in tool results.
+For existing individual commands, successful JSON is written to stdout; errors are written to stderr with a nonzero exit status. For new applications use `yuque call --stdin --json` (add `--apply` for approved writes) and `yuque schema --json`. The machine command emits one structured response on stdout for both success and failure; see [ARCHITECTURE.md](ARCHITECTURE.md). A write-related error does not establish that no remote mutation occurred. Inspect the document and backup before any retry. P4 targets full document editing through an embedded Rust MCP server; no separate MCP binary or updater. Do not pass cookies to MCP or expose credentials in tool results.
 
-## P4.1 native MCP (development)
+## P4.2 CLI-backed MCP (development)
 
-Start with `yuque mcp` for reads or `yuque mcp --allow-write` for explicitly approved writes. CLI syntax is unchanged. MCP now exposes semantic tools rather than command arrays and invokes the shared core in the same process on blocking workers.
+Start with `yuque mcp` for reads or `yuque mcp --allow-write` for explicitly approved writes. CLI syntax is unchanged. MCP exposes semantic tools and launches the same yuque executable with a fixed machine command and JSON stdin; it does not call Core directly.
 
 Tools: yuque_get_user, yuque_auth_status, yuque_list_books, yuque_get_book, yuque_get_toc, yuque_list_documents, yuque_search_documents, yuque_get_document, yuque_prepare_document, yuque_create_document, yuque_edit_document.
 
-Create accepts book_id, title and markdown. Edit accepts book_id, doc_id, draft_version, body_sha256 and operations from a fresh prepare result. Targets are {id} or {path,sha256}; operations are replace, insert_before, delete and move_before. Existing Lake subset, backup and version safeguards remain. Restore remains local CLI only. Restart the MCP client after upgrading; the old yuque_read and yuque_write tools are removed. Configure explicit approval of every write. Never automatically retry uncertain writes.
+Create accepts book_id, title and markdown. Edit accepts book_id, doc_id, draft_version, body_sha256 and operations from a fresh prepare result. Targets are {id} or {path,sha256}; operations are replace, insert_before, delete and move_before. Existing Lake subset, backup and version safeguards remain. Managed backup restore is shared by CLI and MCP; arbitrary backup paths remain local CLI only. Restart the MCP client after upgrading; the old yuque_read and yuque_write tools are removed. Configure explicit approval of every write. Never automatically retry uncertain writes.
 
 Zed configuration:
 

@@ -97,7 +97,7 @@ impl Server {
         }));
         let result = self.request(2, "tools/list", json!({}));
         let tools = result["tools"].as_array().unwrap();
-        let capabilities = yuque_core::PUBLIC_TOOLS;
+        let capabilities = yuque_rs::core::PUBLIC_TOOLS;
         assert_eq!(tools.len(), capabilities.len());
         let help = Command::new(env!("CARGO_BIN_EXE_yuque"))
             .arg("--help")

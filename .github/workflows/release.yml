@@ -24,7 +24,7 @@ jobs:
           toolchain: 1.100.1
           targets: x86_64-pc-windows-msvc
       - name: Build
-        run: cargo build --locked --release -p yuque-cli --target x86_64-pc-windows-msvc
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc
       - name: Smoke test and package
         shell: bash
         env:

@@ -1,4 +1,7 @@
-use crate::http::{self, Route};
+use crate::infra::{
+    credentials,
+    http::{self, Route},
+};
 use reqwest::StatusCode;
 use std::io;
 
@@ -14,43 +17,12 @@ impl Session {
         serde_json::json!({"state": self.as_str()})
     }
 
-    pub fn exit_code(self) -> u8 {
-        match self {
-            Self::Authenticated => 0,
-            Self::Unauthenticated => 3,
-            Self::Indeterminate => 1,
-        }
-    }
-
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Authenticated => "authenticated",
             Self::Unauthenticated => "unauthenticated",
             Self::Indeterminate => "indeterminate",
         }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Action {
-    Login,
-    Status,
-    Logout,
-}
-
-pub(crate) fn credential() -> io::Result<keyring::Entry> {
-    keyring::Entry::new("yuque-rs", "session")
-        .map_err(|_| io::Error::other("Credential store unavailable"))
-}
-
-pub(crate) fn stored_cookie() -> io::Result<String> {
-    match credential()?.get_password() {
-        Ok(cookie) => Ok(cookie),
-        Err(keyring::Error::NoEntry) => Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "Not authenticated; run yuque auth login",
-        )),
-        Err(_) => Err(io::Error::other("Could not read credential")),
     }
 }
 
@@ -82,35 +54,27 @@ fn verify(cookie: &str) -> io::Result<Session> {
 }
 
 pub fn doctor() -> io::Result<()> {
-    match credential()?.get_password() {
-        Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err(io::Error::other("Credential store unavailable")),
+    credentials::doctor()
+}
+
+pub fn login(cookie: &str) -> io::Result<Session> {
+    let state = verify(cookie)?;
+    if state == Session::Authenticated {
+        credentials::store(cookie)?;
+    }
+    Ok(state)
+}
+
+pub fn status() -> io::Result<Session> {
+    match credentials::read()? {
+        Some(cookie) => verify(&cookie),
+        None => Ok(Session::Unauthenticated),
     }
 }
 
-pub fn check(action: Action) -> io::Result<Session> {
-    let entry = credential()?;
-    match action {
-        Action::Login => {
-            let cookie = rpassword::prompt_password("Paste your Yuque Cookie header (hidden): ")?;
-            let state = verify(&cookie)?;
-            if state == Session::Authenticated {
-                entry
-                    .set_password(&cookie)
-                    .map_err(|_| io::Error::other("Could not store credential"))?;
-            }
-            Ok(state)
-        }
-        Action::Status => match entry.get_password() {
-            Ok(cookie) => verify(&cookie),
-            Err(keyring::Error::NoEntry) => Ok(Session::Unauthenticated),
-            Err(_) => Err(io::Error::other("Could not read credential")),
-        },
-        Action::Logout => match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(Session::Unauthenticated),
-            Err(_) => Err(io::Error::other("Could not delete credential")),
-        },
-    }
+pub fn logout() -> io::Result<Session> {
+    credentials::remove()?;
+    Ok(Session::Unauthenticated)
 }
 
 #[cfg(test)]

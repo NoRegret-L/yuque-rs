@@ -1,10 +1,10 @@
 //! Explicit, single-attempt document creation.
-use crate::{auth, http, read};
+use super::read;
+use crate::infra::{credentials, files, http};
 use pulldown_cmark::{Options, Parser, TextMergeStream};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use std::{
-    fs::File,
     io::{self, Read},
     path::Path,
 };
@@ -33,27 +33,6 @@ fn payload(book: u64, title: &str, body: &str) -> io::Result<Value> {
         "action": "appendByDocs",
         "target_uuid": ""
     }))
-}
-
-pub(crate) fn load(path: &Path) -> io::Result<String> {
-    if !path.metadata().is_ok_and(|metadata| metadata.is_file()) {
-        return Err(invalid("Expected a regular input file"));
-    }
-    let file = File::open(path).map_err(|_| invalid("Cannot open input file"))?;
-    if !file.metadata()?.is_file() {
-        return Err(invalid("Expected a regular input file"));
-    }
-    load_reader(file)
-}
-
-pub(crate) fn load_reader(reader: impl Read) -> io::Result<String> {
-    let mut bytes = Vec::new();
-    reader.take(MAX_BODY_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_BODY_BYTES {
-        return Err(invalid("Input file exceeds size limit"));
-    }
-    let text = String::from_utf8(bytes).map_err(|_| invalid("Expected UTF-8 input"))?;
-    Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
 }
 
 fn created_id(body: Option<&Value>, book: u64) -> io::Result<u64> {
@@ -86,10 +65,10 @@ fn verify(result: &Value, title: &str, body: &str) -> bool {
             .is_some_and(|actual| equivalent(actual, body))
 }
 
-pub fn verify_existing(book: u64, doc: u64, title: &str, path: &Path) -> io::Result<String> {
-    let body = load(path)?;
+pub fn verify_existing(book: u64, doc: u64, title: &str, path: &Path) -> io::Result<Value> {
+    let body = files::load(path)?;
     let _ = payload(book, title, &body)?;
-    let cookie = auth::stored_cookie()?;
+    let cookie = credentials::stored_cookie()?;
     let (status, response) = http::get(&cookie, http::Route::Markdown { book, doc })?;
     let result = read::project(
         read::Query::Markdown { book, doc },
@@ -99,14 +78,14 @@ pub fn verify_existing(book: u64, doc: u64, title: &str, path: &Path) -> io::Res
     if !verify(&result, title, &body) {
         return Err(io::Error::other("Document readback not verified"));
     }
-    Ok(json!({"book_id":book,"doc_id":doc,"verified":true}).to_string())
+    Ok(json!({"book_id":book,"doc_id":doc,"verified":true}))
 }
 
 pub fn create(book: u64, title: &str, path: &Path) -> io::Result<Value> {
     Create {
         book_id: book,
         title: title.into(),
-        markdown: load(path)?,
+        markdown: files::load(path)?,
     }
     .execute()
 }
@@ -115,7 +94,7 @@ pub fn create_from_reader(book: u64, title: &str, reader: impl Read) -> io::Resu
     Create {
         book_id: book,
         title: title.into(),
-        markdown: load_reader(reader)?,
+        markdown: files::load_reader(reader)?,
     }
     .execute()
 }
@@ -139,7 +118,7 @@ fn create_text(book: u64, title: &str, body: &str) -> io::Result<Value> {
         return Err(invalid("Input file exceeds size limit"));
     }
     let payload = payload(book, title, body)?;
-    let cookie = auth::stored_cookie()?;
+    let cookie = credentials::stored_cookie()?;
     let (status, response) = http::create_doc(&cookie, &payload)?;
     if status == StatusCode::UNAUTHORIZED {
         return Err(io::Error::new(

@@ -261,7 +261,7 @@ pub fn edit(lake: &str, expected_sha256: &str, operations: &[Operation]) -> io::
         cursor = patch.range.end;
     }
     result.push_str(&lake[cursor..]);
-    if result.len() > crate::write::MAX_BODY_BYTES as usize {
+    if result.len() > super::write::MAX_BODY_BYTES as usize {
         return Err(invalid("Edited Lake exceeds size limit"));
     }
     let after = nodes(&result)?;

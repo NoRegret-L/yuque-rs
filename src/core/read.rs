@@ -1,5 +1,6 @@
-use crate::{
-    auth::{self, Session},
+use super::auth::{self, Session};
+use crate::infra::{
+    credentials,
     http::{self, Route},
 };
 use reqwest::StatusCode;
@@ -381,7 +382,7 @@ pub fn execute(query: Query<'_>) -> io::Result<Value> {
         Query::Search { query, scope, .. } => Some(scope.prepare(query)?),
         _ => None,
     };
-    let cookie = auth::stored_cookie()?;
+    let cookie = credentials::stored_cookie()?;
     let route = match query {
         Query::User => Route::User,
         Query::Books | Query::Book(_) => Route::Books,

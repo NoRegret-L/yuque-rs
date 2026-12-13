@@ -1,12 +1,9 @@
 //! Read-only snapshots; never replace existing local files.
-use crate::{auth, http, read};
+use super::read;
+use crate::infra::{credentials, files, http};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
-use std::{
-    fs::OpenOptions,
-    io::{self, Read, Seek, Write},
-    path::Path,
-};
+use std::{io, path::Path};
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
@@ -74,38 +71,18 @@ fn snapshot(book: u64, doc: u64, published: Value, edit: Value) -> io::Result<Va
     }))
 }
 
-pub(crate) fn persist(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    file.rewind()?;
-    let mut check = Vec::new();
-    file.take(bytes.len() as u64 + 1).read_to_end(&mut check)?;
-    if check != bytes {
-        return Err(io::Error::other("Backup readback mismatch"));
-    }
-    Ok(())
-}
-
-pub fn create(book: u64, doc: u64, path: &Path) -> io::Result<String> {
+pub fn create(book: u64, doc: u64, path: &Path) -> io::Result<Value> {
     if book == 0 || doc == 0 {
         return Err(invalid("Expected positive resource IDs"));
     }
     if path.try_exists()? {
         return Err(invalid("Backup already exists; choose a new path"));
     }
-    let cookie = auth::stored_cookie()?;
+    let cookie = credentials::stored_cookie()?;
     let data = capture(&cookie, book, doc)?;
     let bytes = serde_json::to_vec(&data)?;
-    persist(path, &bytes)?;
-    Ok(json!({"book_id":book,"doc_id":doc,"bytes":bytes.len(),"verified":true}).to_string())
+    files::persist(path, &bytes)?;
+    Ok(json!({"book_id":book,"doc_id":doc,"bytes":bytes.len(),"verified":true}))
 }
 
 pub(crate) fn capture(cookie: &str, book: u64, doc: u64) -> io::Result<Value> {
@@ -152,8 +129,8 @@ mod tests {
     #[test]
     fn backup_never_replaces_file() {
         let path = std::env::temp_dir().join(format!("yuque-backup-test-{}", std::process::id()));
-        persist(&path, b"first").unwrap();
-        assert!(persist(&path, b"second").is_err());
+        files::persist(&path, b"first").unwrap();
+        assert!(files::persist(&path, b"second").is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"first");
         std::fs::remove_file(path).unwrap();
     }

@@ -7,6 +7,7 @@ use reqwest::{
 use serde_json::Value;
 use std::{
     io::{self, Read},
+    sync::OnceLock,
     time::Duration,
 };
 
@@ -93,14 +94,19 @@ pub(crate) fn get(cookie: &str, route: Route<'_>) -> io::Result<(StatusCode, Opt
 }
 
 fn client() -> io::Result<Client> {
-    Client::builder()
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = Client::builder()
         .redirect(Policy::none())
         .retry(reqwest::retry::never())
         .https_only(true)
         .no_proxy()
         .timeout(Duration::from_secs(30))
         .build()
-        .map_err(|_| io::Error::other("HTTP client unavailable"))
+        .map_err(|_| io::Error::other("HTTP client unavailable"))?;
+    Ok(CLIENT.get_or_init(|| client).clone())
 }
 
 fn csrf(cookie: &str) -> io::Result<HeaderValue> {

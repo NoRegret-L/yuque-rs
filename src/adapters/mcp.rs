@@ -5,7 +5,7 @@ use rmcp::{
 };
 use serde_json::{Value, json};
 use std::io;
-use yuque_core::{
+use yuque_rs::core::{
     auth,
     read::{self, Book, Document, GetDocument, ListDocuments, Query, Search},
     update,
@@ -61,7 +61,7 @@ impl Yuque {
     #[tool(description = "Check the stored Yuque session without exposing credentials.")]
     async fn yuque_auth_status(&self) -> CallToolResult {
         execute(false, false, || {
-            let state = auth::check(auth::Action::Status)?;
+            let state = auth::status()?;
             Ok(state.json())
         })
         .await

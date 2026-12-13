@@ -13,7 +13,10 @@ pub(super) fn run(args: &[&str]) -> ExitCode {
         ["call", "--stdin", "--json"] | ["call", "--stdin", "--apply", "--json"] => {
             return machine::run(&core, args.len() == 4);
         }
-        ["schema", "--json"] => println!("{}", schemars::schema_for!(yuque_rs::contract::Call).as_value()),
+        ["schema", "--json"] => println!(
+            "{}",
+            schemars::schema_for!(yuque_rs::contract::Call).as_value()
+        ),
         [] | ["help" | "-h" | "--help"] => println!("{HELP}"),
         ["-V" | "--version"] => println!("yuque {}", env!("CARGO_PKG_VERSION")),
         [

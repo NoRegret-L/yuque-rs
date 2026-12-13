@@ -3,7 +3,7 @@ use rmcp::{
     ServerHandler, ServiceExt, handler::server::wrapper::Parameters, model::CallToolResult,
     schemars, tool, tool_handler, tool_router, transport::stdio,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io;
 use yuque_core::{
@@ -68,49 +68,9 @@ struct Create {
     markdown: String,
 }
 
-#[derive(Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
-enum Target {
-    Id { id: String },
-    Path { path: Vec<usize>, sha256: String },
-}
-
-#[derive(Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-enum Operation {
-    Replace { target: Target, fragment: String },
-    InsertBefore { target: Target, fragment: String },
-    Delete { target: Target },
-    MoveBefore { source: Target, target: Target },
-}
-
-#[derive(Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct Edit {
-    book_id: u64,
-    doc_id: u64,
-    /// Copy from yuque_prepare_document, never guess.
-    draft_version: u64,
-    /// Copy the complete body hash from the same preparation.
-    body_sha256: String,
-    /// All targets refer to the original snapshot. Fragments are native Lake, not Markdown.
-    operations: Vec<Operation>,
-}
-
 #[derive(Clone)]
 struct Yuque {
     allow_write: bool,
-}
-
-fn invalid(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, message)
-}
-
-fn ids(values: &[u64]) -> io::Result<()> {
-    if values.contains(&0) {
-        return Err(invalid("Expected positive numeric resource IDs"));
-    }
-    Ok(())
 }
 
 fn failure(state: &str, message: &str) -> CallToolResult {
@@ -120,7 +80,7 @@ fn failure(state: &str, message: &str) -> CallToolResult {
 async fn execute(
     writing: bool,
     allowed: bool,
-    operation: impl FnOnce() -> io::Result<String> + Send + 'static,
+    operation: impl FnOnce() -> io::Result<Value> + Send + 'static,
 ) -> CallToolResult {
     if writing && !allowed {
         return failure(
@@ -129,13 +89,7 @@ async fn execute(
         );
     }
     match tokio::task::spawn_blocking(operation).await {
-        Ok(Ok(output)) => match serde_json::from_str::<Value>(&output) {
-            Ok(data) => CallToolResult::structured(json!({"state":"success","data":data})),
-            Err(_) => failure(
-                if writing { "uncertain" } else { "failed" },
-                "Invalid result; inspect remote state before retrying writes",
-            ),
-        },
+        Ok(Ok(data)) => CallToolResult::structured(json!({"state":"success","data":data})),
         Ok(Err(error)) => failure(
             if error.kind() == io::ErrorKind::InvalidInput {
                 "rejected"
@@ -164,7 +118,7 @@ impl Yuque {
     async fn yuque_auth_status(&self) -> CallToolResult {
         execute(false, false, || {
             let state = auth::check(auth::Action::Status)?;
-            Ok(json!({"state":state.as_str()}).to_string())
+            Ok(json!({"state":state.as_str()}))
         })
         .await
     }
@@ -177,7 +131,7 @@ impl Yuque {
     #[tool(description = "Get metadata for a personal book by numeric ID.")]
     async fn yuque_get_book(&self, Parameters(args): Parameters<Book>) -> CallToolResult {
         execute(false, false, move || {
-            ids(&[args.book_id])?;
+
             read::execute(Query::Book(args.book_id))
         })
         .await
@@ -186,7 +140,7 @@ impl Yuque {
     #[tool(description = "Get the table of contents of a book.")]
     async fn yuque_get_toc(&self, Parameters(args): Parameters<Book>) -> CallToolResult {
         execute(false, false, move || {
-            ids(&[args.book_id])?;
+
             read::execute(Query::Toc(args.book_id))
         })
         .await
@@ -198,7 +152,7 @@ impl Yuque {
         Parameters(args): Parameters<ListDocuments>,
     ) -> CallToolResult {
         execute(false, false, move || {
-            ids(&[args.book_id])?;
+
             read::execute(if args.check_catalog {
                 Query::DocsCheck(args.book_id)
             } else {
@@ -212,7 +166,7 @@ impl Yuque {
     async fn yuque_search_documents(&self, Parameters(args): Parameters<Search>) -> CallToolResult {
         execute(false, false, move || {
             let page = args.page.unwrap_or(1);
-            ids(&[page])?;
+
             read::execute(Query::Search {
                 query: &args.query,
                 page,
@@ -233,7 +187,7 @@ impl Yuque {
         Parameters(args): Parameters<GetDocument>,
     ) -> CallToolResult {
         execute(false, false, move || {
-            ids(&[args.book_id, args.doc_id])?;
+
             read::execute(if args.markdown {
                 Query::Markdown {
                     book: args.book_id,
@@ -267,7 +221,7 @@ impl Yuque {
     )]
     async fn yuque_create_document(&self, Parameters(args): Parameters<Create>) -> CallToolResult {
         execute(true, self.allow_write, move || {
-            write::create_from_reader(args.book_id, &args.title, args.markdown.as_bytes())
+            write::create_text(args.book_id, &args.title, &args.markdown)
         })
         .await
     }
@@ -275,10 +229,9 @@ impl Yuque {
     #[tool(
         description = "Apply a batch of Lake node edits with automatic backup and revision checks. First call yuque_prepare_document. Use only editable nodes; target by unique id or path and sha256. Requires explicit human approval. Never retry an uncertain write automatically."
     )]
-    async fn yuque_edit_document(&self, Parameters(args): Parameters<Edit>) -> CallToolResult {
+    async fn yuque_edit_document(&self, Parameters(args): Parameters<update::EditRequest>) -> CallToolResult {
         execute(true, self.allow_write, move || {
-            let body = serde_json::to_vec(&args).map_err(io::Error::other)?;
-            update::edit_from_reader(args.book_id, args.doc_id, body.as_slice())
+            update::apply_edit(args)
         })
         .await
     }

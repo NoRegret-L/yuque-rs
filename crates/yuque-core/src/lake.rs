@@ -1,6 +1,8 @@
 //! Conservative, byte-preserving edits for the XML-compatible Lake subset.
 //! Parsing never serializes the document. All coordinates refer to its original bytes.
 use roxmltree::Document;
+use serde::{Deserialize, Serialize};
+use schemars::JsonSchema;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{io, ops::Range};
@@ -25,13 +27,15 @@ pub struct Node {
     pub editable: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum Target {
-    Id(String),
+    Id { id: String },
     Path { path: Vec<usize>, sha256: String },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
     Replace { target: Target, fragment: String },
     InsertBefore { target: Target, fragment: String },
@@ -151,82 +155,9 @@ pub fn index_json(lake: &str) -> io::Result<Value> {
     ))
 }
 
-fn fields(value: &Value, expected: &[&str]) -> io::Result<()> {
-    if value.as_object().is_some_and(|object| {
-        object.len() == expected.len() && expected.iter().all(|key| object.contains_key(*key))
-    }) {
-        Ok(())
-    } else {
-        Err(invalid("Unexpected Lake edit fields"))
-    }
-}
-
-fn string(value: &Value) -> io::Result<String> {
-    value
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| invalid("Expected string"))
-}
-
-fn target(value: &Value) -> io::Result<Target> {
-    if value.get("id").is_some() {
-        fields(value, &["id"])?;
-        return Ok(Target::Id(string(&value["id"])?));
-    }
-    fields(value, &["path", "sha256"])?;
-    let path = value["path"]
-        .as_array()
-        .ok_or_else(|| invalid("Expected node path"))?
-        .iter()
-        .map(|part| {
-            part.as_u64()
-                .and_then(|number| usize::try_from(number).ok())
-                .ok_or_else(|| invalid("Invalid node path"))
-        })
-        .collect::<io::Result<Vec<_>>>()?;
-    Ok(Target::Path {
-        path,
-        sha256: string(&value["sha256"])?,
-    })
-}
-
-pub(crate) fn operations(value: &Value) -> io::Result<Vec<Operation>> {
-    value
-        .as_array()
-        .ok_or_else(|| invalid("Expected operation array"))?
-        .iter()
-        .map(|op| match op["op"].as_str() {
-            Some("replace" | "insert_before") => {
-                fields(op, &["op", "target", "fragment"])?;
-                let target = target(&op["target"])?;
-                let fragment = string(&op["fragment"])?;
-                if op["op"] == "replace" {
-                    Ok(Operation::Replace { target, fragment })
-                } else {
-                    Ok(Operation::InsertBefore { target, fragment })
-                }
-            }
-            Some("delete") => {
-                fields(op, &["op", "target"])?;
-                Ok(Operation::Delete {
-                    target: target(&op["target"])?,
-                })
-            }
-            Some("move_before") => {
-                fields(op, &["op", "source", "target"])?;
-                Ok(Operation::MoveBefore {
-                    source: target(&op["source"])?,
-                    target: target(&op["target"])?,
-                })
-            }
-            _ => Err(invalid("Unsupported Lake operation")),
-        })
-        .collect()
-}
-
 fn resolve<'a>(nodes: &'a [Node], target: &Target) -> io::Result<&'a Node> {
     let mut matches = nodes.iter().filter(|node| match target {
-        Target::Id(id) => node.native_id.as_ref() == Some(id),
+        Target::Id { id } => node.native_id.as_ref() == Some(id),
         Target::Path { path, sha256 } => &node.path == path && &node.sha256 == sha256,
     });
     let node = matches
@@ -365,7 +296,7 @@ mod tests {
     const LAKE: &str = "<!doctype lake><p id='a'>中文 &amp; text</p>\r\n<card name='image' value='opaque'/><p id='b'>B</p><p>C</p>";
 
     fn id(value: &str) -> Target {
-        Target::Id(value.into())
+        Target::Id { id: value.into() }
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! Experimental native Lake replacement with explicit preflight and backup.
 use crate::{auth, backup, http, lake, read, write};
 use reqwest::StatusCode;
+use serde::{Deserialize, Serialize};
+use schemars::JsonSchema;
 use serde_json::{Value, json};
 use std::{
     fs::{self, File, OpenOptions},
@@ -98,13 +100,13 @@ fn prepared(snapshot: &Value, book: u64, doc: u64) -> io::Result<Value> {
     }))
 }
 
-pub fn prepare(book: u64, doc: u64) -> io::Result<String> {
+pub fn prepare(book: u64, doc: u64) -> io::Result<Value> {
     if book == 0 || doc == 0 {
         return Err(invalid("Expected positive resource IDs"));
     }
     let cookie = auth::stored_cookie()?;
     let snapshot = backup::capture(&cookie, book, doc)?;
-    Ok(prepared(&snapshot, book, doc)?.to_string())
+    prepared(&snapshot, book, doc)
 }
 
 // Stable per-user storage; no AI-supplied filesystem paths.
@@ -164,55 +166,79 @@ fn document_lock(dir: &Path, book: u64, doc: u64) -> io::Result<File> {
     Ok(file)
 }
 
-fn bound_edit(snapshot: &Value, book: u64, doc: u64, request: &Value) -> io::Result<String> {
-    let current = prepared(snapshot, book, doc)?;
-    for key in ["book_id", "doc_id", "draft_version", "body_sha256"] {
-        if current[key] != request[key] {
-            return Err(invalid("Stale or mismatched document revision"));
-        }
-    }
-    if snapshot["book_id"].as_u64() != Some(book) || snapshot["doc_id"].as_u64() != Some(doc) {
-        return Err(invalid("Snapshot identity mismatch"));
-    }
-    let body = current["lake"]
-        .as_str()
-        .ok_or_else(|| invalid("Missing Lake"))?;
-    let hash = request["body_sha256"]
-        .as_str()
-        .ok_or_else(|| invalid("Missing hash"))?;
-    lake::edit(body, hash, &lake::operations(&request["operations"])?)
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditRequest {
+    pub book_id: u64,
+    pub doc_id: u64,
+    /// Copy from the same prepare result.
+    pub draft_version: u64,
+    /// Complete original Lake SHA256, not a node hash.
+    pub body_sha256: String,
+    /// All targets refer to the original snapshot; fragments are native Lake.
+    pub operations: Vec<lake::Operation>,
 }
 
-fn edit_request(book: u64, doc: u64, reader: impl Read) -> io::Result<Value> {
-    let request: Value = serde_json::from_str(&write::load_reader(reader)?)
-        .map_err(|_| invalid("Expected Lake edit JSON"))?;
-    let expected = [
-        "book_id",
-        "doc_id",
-        "draft_version",
-        "body_sha256",
-        "operations",
-    ];
-    if book == 0
-        || doc == 0
-        || !request.as_object().is_some_and(|object| {
-            object.len() == expected.len() && expected.iter().all(|key| object.contains_key(*key))
-        })
-        || request["book_id"].as_u64() != Some(book)
-        || request["doc_id"].as_u64() != Some(doc)
-        || request["draft_version"].as_u64().is_none()
-        || !request["body_sha256"].as_str().is_some_and(|hash| {
-            hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
-        || lake::operations(&request["operations"])?.is_empty()
+impl EditRequest {
+    pub fn validate(&self) -> io::Result<()> {
+        if self.book_id == 0 || self.doc_id == 0
+            || self.body_sha256.len() != 64
+            || !self.body_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || self.operations.is_empty()
+        {
+            return Err(invalid("Invalid Lake edit request or document identity"));
+        }
+        // Count the actual wire representation without allocating a second JSON buffer.
+        let mut budget = InputBudget(write::MAX_BODY_BYTES);
+        serde_json::to_writer(&mut budget, self)
+            .map_err(|_| invalid("Document input exceeds size limit"))
+    }
+}
+
+struct InputBudget(u64);
+
+impl io::Write for InputBudget {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self.0.checked_sub(bytes.len() as u64)
+            .ok_or_else(|| invalid("Document input exceeds size limit"))?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn bound_edit(snapshot: &Value, book: u64, doc: u64, request: &EditRequest) -> io::Result<String> {
+    if request.book_id != book || request.doc_id != doc
+        || snapshot["book_id"].as_u64() != Some(book)
+        || snapshot["doc_id"].as_u64() != Some(doc)
+        || plan(snapshot)? != request.draft_version
     {
+        return Err(invalid("Stale or mismatched document revision"));
+    }
+    let body = snapshot["edit"]["body_asl"].as_str().ok_or_else(|| invalid("Missing Lake"))?;
+    validate_body(body)?;
+    lake::edit(body, &request.body_sha256, &request.operations)
+}
+
+fn edit_request(book: u64, doc: u64, reader: impl Read) -> io::Result<EditRequest> {
+    let request: EditRequest = serde_json::from_str(&write::load_reader(reader)?)
+        .map_err(|_| invalid("Expected Lake edit JSON"))?;
+    if request.book_id != book || request.doc_id != doc {
         return Err(invalid("Invalid Lake edit request or document identity"));
     }
     Ok(request)
 }
 
-pub fn edit_from_reader(book: u64, doc: u64, reader: impl Read) -> io::Result<String> {
-    let request = edit_request(book, doc, reader)?;
+pub fn edit_from_reader(book: u64, doc: u64, reader: impl Read) -> io::Result<Value> {
+    apply_edit(edit_request(book, doc, reader)?)
+}
+
+pub fn apply_edit(request: EditRequest) -> io::Result<Value> {
+    request.validate()?;
+    let book = request.book_id;
+    let doc = request.doc_id;
     let dir = state_dir()?;
     let _lock = document_lock(&dir, book, doc)?;
     let cookie = auth::stored_cookie()?;
@@ -234,7 +260,7 @@ pub fn edit_from_reader(book: u64, doc: u64, reader: impl Read) -> io::Result<St
         backup_path: &backup_path,
     };
     apply_update(&mut remote, &snapshot, &body, doc, version)?;
-    Ok(json!({"book_id":book,"doc_id":doc,"verified":true,"backup":backup_path}).to_string())
+    Ok(json!({"book_id":book,"doc_id":doc,"verified":true,"backup":backup_path}))
 }
 
 fn expected_revision(
@@ -664,7 +690,7 @@ mod tests {
             "operations":[{"op":"replace","target":{"id":"a"},"fragment":"<p id='a'>B</p>"}]
         });
         assert_eq!(
-            bound_edit(&snapshot, 2, 7, &request).unwrap(),
+            bound_edit(&snapshot, 2, 7, &serde_json::from_value(request.clone()).unwrap()).unwrap(),
             "<!doctype lake><p id='a'>B</p><card name='image'/>"
         );
         for (key, wrong) in [
@@ -674,7 +700,7 @@ mod tests {
             ("body_sha256", json!("stale")),
         ] {
             let previous = std::mem::replace(&mut request[key], wrong);
-            assert!(bound_edit(&snapshot, 2, 7, &request).is_err());
+            assert!(bound_edit(&snapshot, 2, 7, &serde_json::from_value(request.clone()).unwrap()).is_err());
             request[key] = previous;
         }
         assert!(edit_request(2, 8, request.to_string().as_bytes()).is_err());

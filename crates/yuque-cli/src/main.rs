@@ -272,7 +272,7 @@ fn run_query(query: Query<'_>) -> ExitCode {
     run_result(read::execute(query))
 }
 
-fn run_result(result: io::Result<String>) -> ExitCode {
+fn run_result<T: std::fmt::Display>(result: io::Result<T>) -> ExitCode {
     match result {
         Ok(json) => {
             println!("{json}");

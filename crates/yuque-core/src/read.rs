@@ -284,7 +284,16 @@ fn coverage(list: &Value, toc: &Value) -> io::Result<Value> {
     }))
 }
 
-pub fn execute(query: Query<'_>) -> io::Result<String> {
+pub fn execute(query: Query<'_>) -> io::Result<Value> {
+    let valid = match query {
+        Query::Book(id) | Query::Toc(id) | Query::Docs(id) | Query::DocsCheck(id) => id > 0,
+        Query::Doc { book, doc } | Query::Markdown { book, doc } => book > 0 && doc > 0,
+        Query::Search { page, .. } => page > 0,
+        Query::User | Query::Books => true,
+    };
+    if !valid {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Expected positive numeric resource IDs"));
+    }
     let prepared = match query {
         Query::Search { query, scope, .. } => Some(scope.prepare(query)?),
         _ => None,
@@ -309,7 +318,7 @@ pub fn execute(query: Query<'_>) -> io::Result<String> {
         let toc = project(Query::Toc(book), status, body.as_ref())?;
         result["coverage"] = coverage(&result, &toc)?;
     }
-    Ok(result.to_string())
+    Ok(result)
 }
 
 #[cfg(test)]

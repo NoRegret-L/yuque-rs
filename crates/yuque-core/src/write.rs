@@ -102,15 +102,18 @@ pub fn verify_existing(book: u64, doc: u64, title: &str, path: &Path) -> io::Res
     Ok(json!({"book_id":book,"doc_id":doc,"verified":true}).to_string())
 }
 
-pub fn create(book: u64, title: &str, path: &Path) -> io::Result<String> {
+pub fn create(book: u64, title: &str, path: &Path) -> io::Result<Value> {
     create_text(book, title, &load(path)?)
 }
 
-pub fn create_from_reader(book: u64, title: &str, reader: impl Read) -> io::Result<String> {
+pub fn create_from_reader(book: u64, title: &str, reader: impl Read) -> io::Result<Value> {
     create_text(book, title, &load_reader(reader)?)
 }
 
-fn create_text(book: u64, title: &str, body: &str) -> io::Result<String> {
+pub fn create_text(book: u64, title: &str, body: &str) -> io::Result<Value> {
+    if body.len() as u64 > MAX_BODY_BYTES {
+        return Err(invalid("Input file exceeds size limit"));
+    }
     let payload = payload(book, title, body)?;
     let cookie = auth::stored_cookie()?;
     let (status, response) = http::create_doc(&cookie, &payload)?;
@@ -136,7 +139,7 @@ fn create_text(book: u64, title: &str, body: &str) -> io::Result<String> {
             "Document {doc} created; readback not verified. Do not retry creation"
         )));
     }
-    Ok(json!({"book_id":book,"doc_id":doc,"verified":true}).to_string())
+    Ok(json!({"book_id":book,"doc_id":doc,"verified":true}))
 }
 
 #[cfg(test)]

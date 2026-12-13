@@ -1,14 +1,15 @@
 //! Native MCP adapter. CLI and MCP share yuque-core, not command syntax.
 use rmcp::{
-    ServerHandler, ServiceExt, handler::server::wrapper::Parameters, model::CallToolResult,
-    tool, tool_handler, tool_router, transport::stdio,
+    ServerHandler, ServiceExt, handler::server::wrapper::Parameters, model::CallToolResult, tool,
+    tool_handler, tool_router, transport::stdio,
 };
 use serde_json::{Value, json};
 use std::io;
 use yuque_core::{
     auth,
     read::{self, Book, Document, GetDocument, ListDocuments, Query, Search},
-    update, write::Create,
+    update,
+    write::Create,
 };
 
 #[derive(Clone)]
@@ -92,18 +93,12 @@ impl Yuque {
         &self,
         Parameters(args): Parameters<ListDocuments>,
     ) -> CallToolResult {
-        execute(false, false, move || {
-            args.execute()
-        })
-        .await
+        execute(false, false, move || args.execute()).await
     }
 
     #[tool(description = "Search documents by text. Default scope is related and page is 1.")]
     async fn yuque_search_documents(&self, Parameters(args): Parameters<Search>) -> CallToolResult {
-        execute(false, false, move || {
-            args.execute()
-        })
-        .await
+        execute(false, false, move || args.execute()).await
     }
 
     #[tool(
@@ -113,10 +108,7 @@ impl Yuque {
         &self,
         Parameters(args): Parameters<GetDocument>,
     ) -> CallToolResult {
-        execute(false, false, move || {
-            args.execute()
-        })
-        .await
+        execute(false, false, move || args.execute()).await
     }
 
     #[tool(
@@ -136,10 +128,7 @@ impl Yuque {
         description = "Create a private Markdown document in a book. Requires explicit human approval. Never retry an uncertain write automatically."
     )]
     async fn yuque_create_document(&self, Parameters(args): Parameters<Create>) -> CallToolResult {
-        execute(true, self.allow_write, move || {
-            args.execute()
-        })
-        .await
+        execute(true, self.allow_write, move || args.execute()).await
     }
 
     #[tool(

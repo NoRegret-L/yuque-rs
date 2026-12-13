@@ -93,9 +93,15 @@ impl ListDocuments {
 impl GetDocument {
     pub fn execute(&self) -> io::Result<Value> {
         execute(if self.markdown {
-            Query::Markdown { book: self.book_id, doc: self.doc_id }
+            Query::Markdown {
+                book: self.book_id,
+                doc: self.doc_id,
+            }
         } else {
-            Query::Doc { book: self.book_id, doc: self.doc_id }
+            Query::Doc {
+                book: self.book_id,
+                doc: self.doc_id,
+            }
         })
     }
 }

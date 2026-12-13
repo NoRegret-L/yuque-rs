@@ -89,13 +89,26 @@ fn main() -> ExitCode {
             let Some(book) = positive_id(book) else {
                 return invalid_id();
             };
-            return run_result(ListDocuments { book_id: book, check_catalog: args.len() == 5 }.execute());
+            return run_result(
+                ListDocuments {
+                    book_id: book,
+                    check_catalog: args.len() == 5,
+                }
+                .execute(),
+            );
         }
         ["doc", "get", book, doc, "--json"] | ["doc", "get", book, doc, "--markdown", "--json"] => {
             let (Some(book), Some(doc)) = (positive_id(book), positive_id(doc)) else {
                 return invalid_id();
             };
-            return run_result(GetDocument { book_id: book, doc_id: doc, markdown: args.len() == 6 }.execute());
+            return run_result(
+                GetDocument {
+                    book_id: book,
+                    doc_id: doc,
+                    markdown: args.len() == 6,
+                }
+                .execute(),
+            );
         }
         [
             "doc",
@@ -235,7 +248,14 @@ fn search(query: &str, options: &[&str]) -> ExitCode {
             _ => return invalid_search(),
         }
     }
-    run_result(Search { query: query.into(), page, scope: scope.unwrap_or_default() }.execute())
+    run_result(
+        Search {
+            query: query.into(),
+            page,
+            scope: scope.unwrap_or_default(),
+        }
+        .execute(),
+    )
 }
 
 fn invalid_search() -> ExitCode {

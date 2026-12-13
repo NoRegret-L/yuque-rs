@@ -103,11 +103,21 @@ pub fn verify_existing(book: u64, doc: u64, title: &str, path: &Path) -> io::Res
 }
 
 pub fn create(book: u64, title: &str, path: &Path) -> io::Result<Value> {
-    Create { book_id: book, title: title.into(), markdown: load(path)? }.execute()
+    Create {
+        book_id: book,
+        title: title.into(),
+        markdown: load(path)?,
+    }
+    .execute()
 }
 
 pub fn create_from_reader(book: u64, title: &str, reader: impl Read) -> io::Result<Value> {
-    Create { book_id: book, title: title.into(), markdown: load_reader(reader)? }.execute()
+    Create {
+        book_id: book,
+        title: title.into(),
+        markdown: load_reader(reader)?,
+    }
+    .execute()
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]

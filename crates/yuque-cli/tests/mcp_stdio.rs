@@ -100,7 +100,9 @@ impl Server {
         let capabilities = yuque_core::PUBLIC_TOOLS;
         assert_eq!(tools.len(), capabilities.len());
         let help = Command::new(env!("CARGO_BIN_EXE_yuque"))
-            .arg("--help").output().unwrap();
+            .arg("--help")
+            .output()
+            .unwrap();
         assert!(help.status.success());
         let help = String::from_utf8(help.stdout).unwrap();
         for &(name, cli) in capabilities {

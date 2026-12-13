@@ -1,7 +1,4 @@
-use crate::infra::{
-    credentials,
-    http::{self, Route},
-};
+use super::{Core, ports::Route};
 use reqwest::StatusCode;
 use std::io;
 
@@ -48,32 +45,32 @@ pub(crate) fn classify(status: StatusCode, body: Option<&serde_json::Value>) -> 
     Session::Indeterminate
 }
 
-fn verify(cookie: &str) -> io::Result<Session> {
-    let (status, body) = http::get(cookie, Route::User)?;
+fn verify(core: &Core<'_>, cookie: &str) -> io::Result<Session> {
+    let (status, body) = core.transport.get(cookie, Route::User)?;
     Ok(classify(status, body.as_ref()))
 }
 
-pub fn doctor() -> io::Result<()> {
-    credentials::doctor()
+pub fn doctor(core: &Core<'_>) -> io::Result<()> {
+    core.credentials.doctor()
 }
 
-pub fn login(cookie: &str) -> io::Result<Session> {
-    let state = verify(cookie)?;
+pub fn login(core: &Core<'_>, cookie: &str) -> io::Result<Session> {
+    let state = verify(core, cookie)?;
     if state == Session::Authenticated {
-        credentials::store(cookie)?;
+        core.credentials.store(cookie)?;
     }
     Ok(state)
 }
 
-pub fn status() -> io::Result<Session> {
-    match credentials::read()? {
-        Some(cookie) => verify(&cookie),
+pub fn status(core: &Core<'_>) -> io::Result<Session> {
+    match core.credentials.read()? {
+        Some(cookie) => verify(core, &cookie),
         None => Ok(Session::Unauthenticated),
     }
 }
 
-pub fn logout() -> io::Result<Session> {
-    credentials::remove()?;
+pub fn logout(core: &Core<'_>) -> io::Result<Session> {
+    core.credentials.remove()?;
     Ok(Session::Unauthenticated)
 }
 
@@ -113,11 +110,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn cookie_rejects_header_injection() {
-        for invalid in ["", " ", "invalid", "a=b\r\nX-Test: bad"] {
-            assert!(http::cookie_header(invalid).is_err());
-        }
-        assert!(http::cookie_header("a=b; c=d").unwrap().is_sensitive());
-    }
 }

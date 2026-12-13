@@ -1,6 +1,10 @@
 //! Explicit, single-attempt document creation.
-use super::read;
-use crate::infra::{credentials, files, http};
+use super::{
+    Core,
+    input::{MAX_BODY_BYTES, load_reader},
+    ports::Route,
+    read,
+};
 use pulldown_cmark::{Options, Parser, TextMergeStream};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -8,9 +12,6 @@ use std::{
     io::{self, Read},
     path::Path,
 };
-
-// Bound local input as well as the existing HTTP response budget.
-pub(crate) const MAX_BODY_BYTES: u64 = 32 * 1024 * 1024;
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
@@ -65,11 +66,17 @@ fn verify(result: &Value, title: &str, body: &str) -> bool {
             .is_some_and(|actual| equivalent(actual, body))
 }
 
-pub fn verify_existing(book: u64, doc: u64, title: &str, path: &Path) -> io::Result<Value> {
-    let body = files::load(path)?;
+pub fn verify_existing(
+    core: &Core<'_>,
+    book: u64,
+    doc: u64,
+    title: &str,
+    path: &Path,
+) -> io::Result<Value> {
+    let body = core.storage.load(path)?;
     let _ = payload(book, title, &body)?;
-    let cookie = credentials::stored_cookie()?;
-    let (status, response) = http::get(&cookie, http::Route::Markdown { book, doc })?;
+    let cookie = core.stored_cookie()?;
+    let (status, response) = core.transport.get(&cookie, Route::Markdown { book, doc })?;
     let result = read::project(
         read::Query::Markdown { book, doc },
         status,
@@ -81,22 +88,27 @@ pub fn verify_existing(book: u64, doc: u64, title: &str, path: &Path) -> io::Res
     Ok(json!({"book_id":book,"doc_id":doc,"verified":true}))
 }
 
-pub fn create(book: u64, title: &str, path: &Path) -> io::Result<Value> {
+pub fn create(core: &Core<'_>, book: u64, title: &str, path: &Path) -> io::Result<Value> {
     Create {
         book_id: book,
         title: title.into(),
-        markdown: files::load(path)?,
+        markdown: core.storage.load(path)?,
     }
-    .execute()
+    .execute(core)
 }
 
-pub fn create_from_reader(book: u64, title: &str, reader: impl Read) -> io::Result<Value> {
+pub fn create_from_reader(
+    core: &Core<'_>,
+    book: u64,
+    title: &str,
+    reader: impl Read,
+) -> io::Result<Value> {
     Create {
         book_id: book,
         title: title.into(),
-        markdown: files::load_reader(reader)?,
+        markdown: load_reader(reader)?,
     }
-    .execute()
+    .execute(core)
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -108,18 +120,18 @@ pub struct Create {
 }
 
 impl Create {
-    pub fn execute(&self) -> io::Result<Value> {
-        create_text(self.book_id, &self.title, &self.markdown)
+    pub fn execute(&self, core: &Core<'_>) -> io::Result<Value> {
+        create_text(core, self.book_id, &self.title, &self.markdown)
     }
 }
 
-fn create_text(book: u64, title: &str, body: &str) -> io::Result<Value> {
+fn create_text(core: &Core<'_>, book: u64, title: &str, body: &str) -> io::Result<Value> {
     if body.len() as u64 > MAX_BODY_BYTES {
         return Err(invalid("Input file exceeds size limit"));
     }
     let payload = payload(book, title, body)?;
-    let cookie = credentials::stored_cookie()?;
-    let (status, response) = http::create_doc(&cookie, &payload)?;
+    let cookie = core.stored_cookie()?;
+    let (status, response) = core.transport.create_doc(&cookie, &payload)?;
     if status == StatusCode::UNAUTHORIZED {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -134,7 +146,7 @@ fn create_text(book: u64, title: &str, body: &str) -> io::Result<Value> {
     }
     let doc = created_id(response.as_ref(), book)?;
     let checked =
-        http::get(&cookie, http::Route::Markdown { book, doc }).and_then(|(status, body)| {
+        core.transport.get(&cookie, Route::Markdown { book, doc }).and_then(|(status, body)| {
             read::project(read::Query::Markdown { book, doc }, status, body.as_ref())
         });
     if !checked.is_ok_and(|result| verify(&result, title, body)) {

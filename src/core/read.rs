@@ -1,7 +1,7 @@
-use super::auth::{self, Session};
-use crate::infra::{
-    credentials,
-    http::{self, Route},
+use super::{
+    Core,
+    auth::{self, Session},
+    ports::Route,
 };
 use reqwest::StatusCode;
 use schemars::JsonSchema;
@@ -82,18 +82,19 @@ pub struct Search {
 }
 
 impl ListDocuments {
-    pub fn execute(&self) -> io::Result<Value> {
-        execute(if self.check_catalog {
+    pub fn execute(&self, core: &Core<'_>) -> io::Result<Value> {
+        let query = if self.check_catalog {
             Query::DocsCheck(self.book_id)
         } else {
             Query::Docs(self.book_id)
-        })
+        };
+        execute(core, query)
     }
 }
 
 impl GetDocument {
-    pub fn execute(&self) -> io::Result<Value> {
-        execute(if self.markdown {
+    pub fn execute(&self, core: &Core<'_>) -> io::Result<Value> {
+        let query = if self.markdown {
             Query::Markdown {
                 book: self.book_id,
                 doc: self.doc_id,
@@ -103,17 +104,21 @@ impl GetDocument {
                 book: self.book_id,
                 doc: self.doc_id,
             }
-        })
+        };
+        execute(core, query)
     }
 }
 
 impl Search {
-    pub fn execute(&self) -> io::Result<Value> {
-        execute(Query::Search {
-            query: &self.query,
-            page: self.page.unwrap_or(1),
-            scope: self.scope,
-        })
+    pub fn execute(&self, core: &Core<'_>) -> io::Result<Value> {
+        execute(
+            core,
+            Query::Search {
+                query: &self.query,
+                page: self.page.unwrap_or(1),
+                scope: self.scope,
+            },
+        )
     }
 }
 
@@ -365,7 +370,7 @@ fn coverage(list: &Value, toc: &Value) -> io::Result<Value> {
     }))
 }
 
-pub fn execute(query: Query<'_>) -> io::Result<Value> {
+pub fn execute(core: &Core<'_>, query: Query<'_>) -> io::Result<Value> {
     let valid = match query {
         Query::Book(id) | Query::Toc(id) | Query::Docs(id) | Query::DocsCheck(id) => id > 0,
         Query::Doc { book, doc } | Query::Markdown { book, doc } => book > 0 && doc > 0,
@@ -382,7 +387,7 @@ pub fn execute(query: Query<'_>) -> io::Result<Value> {
         Query::Search { query, scope, .. } => Some(scope.prepare(query)?),
         _ => None,
     };
-    let cookie = credentials::stored_cookie()?;
+    let cookie = core.stored_cookie()?;
     let route = match query {
         Query::User => Route::User,
         Query::Books | Query::Book(_) => Route::Books,
@@ -395,10 +400,10 @@ pub fn execute(query: Query<'_>) -> io::Result<Value> {
         Query::Doc { book, doc } => Route::Doc { book, doc },
         Query::Markdown { book, doc } => Route::Markdown { book, doc },
     };
-    let (status, body) = http::get(&cookie, route)?;
+    let (status, body) = core.transport.get(&cookie, route)?;
     let mut result = project(query, status, body.as_ref())?;
     if let Query::DocsCheck(book) = query {
-        let (status, body) = http::get(&cookie, Route::Toc(book))?;
+        let (status, body) = core.transport.get(&cookie, Route::Toc(book))?;
         let toc = project(Query::Toc(book), status, body.as_ref())?;
         result["coverage"] = coverage(&result, &toc)?;
     }

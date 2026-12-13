@@ -1,10 +1,11 @@
 //! Bounded local input and exclusive, verified snapshot storage.
-use crate::core::write::MAX_BODY_BYTES;
+use crate::core::input::load_reader;
 use serde_json::Value;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 fn invalid(message: &str) -> io::Error {
@@ -20,16 +21,6 @@ pub(crate) fn load(path: &Path) -> io::Result<String> {
         return Err(invalid("Expected a regular input file"));
     }
     load_reader(file)
-}
-
-pub(crate) fn load_reader(reader: impl Read) -> io::Result<String> {
-    let mut bytes = Vec::new();
-    reader.take(MAX_BODY_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_BODY_BYTES {
-        return Err(invalid("Input file exceeds size limit"));
-    }
-    let text = String::from_utf8(bytes).map_err(|_| invalid("Expected UTF-8 input"))?;
-    Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
 }
 
 pub(crate) fn persist(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -131,4 +122,84 @@ pub(crate) fn read_backup(path: &Path) -> io::Result<Value> {
         return Err(invalid("Backup exceeds size limit"));
     }
     serde_json::from_slice(&bytes).map_err(|_| invalid("Invalid backup JSON"))
+}
+
+pub(crate) fn new_backup_id(book: u64, doc: u64) -> io::Result<String> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    Ok(format!(
+        "backup-{book}-{doc}-{stamp}-{}.json",
+        std::process::id()
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_never_replaces_file() {
+        let path = std::env::temp_dir().join(format!("yuque-backup-test-{}", std::process::id()));
+        persist(&path, b"first").unwrap();
+        assert!(persist(&path, b"second").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"first");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn document_lock_is_exclusive_across_processes() {
+        use std::{
+            process::Command,
+            thread,
+            time::{Duration, Instant},
+        };
+        let dir = std::env::temp_dir().join(format!("yuque-lock-{}-{}", std::process::id(), 7));
+        fs::create_dir_all(&dir).unwrap();
+        let ready = dir.join("ready");
+        let release = dir.join("release");
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "infra::files::tests::lock_child_process_holds_document_lock",
+                "--nocapture",
+            ])
+            .env("YUQUE_LOCK_TEST_DIR", &dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready.exists() && Instant::now() < deadline && child.try_wait().unwrap().is_none() {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            ready.exists(),
+            "child process did not acquire document lock"
+        );
+        assert!(document_lock(&dir, 2, 7).is_err());
+        fs::write(&release, b"release").unwrap();
+        assert!(child.wait().unwrap().success());
+        assert!(document_lock(&dir, 2, 7).is_ok());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn lock_child_process_holds_document_lock() {
+        let Ok(dir) = std::env::var("YUQUE_LOCK_TEST_DIR") else {
+            return;
+        };
+        let dir = PathBuf::from(dir);
+        let _lock = document_lock(&dir, 2, 7).unwrap();
+        fs::write(dir.join("ready"), b"ready").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !dir.join("release").exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            dir.join("release").exists(),
+            "parent did not release lock test"
+        );
+    }
 }

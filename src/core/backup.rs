@@ -1,6 +1,5 @@
 //! Read-only snapshots; never replace existing local files.
-use super::read;
-use crate::infra::{credentials, files, http};
+use super::{Core, ports::Route, read};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use std::{io, path::Path};
@@ -71,29 +70,29 @@ fn snapshot(book: u64, doc: u64, published: Value, edit: Value) -> io::Result<Va
     }))
 }
 
-pub fn create(book: u64, doc: u64, path: &Path) -> io::Result<Value> {
+pub fn create(core: &Core<'_>, book: u64, doc: u64, path: &Path) -> io::Result<Value> {
     if book == 0 || doc == 0 {
         return Err(invalid("Expected positive resource IDs"));
     }
-    if path.try_exists()? {
+    if core.storage.exists(path)? {
         return Err(invalid("Backup already exists; choose a new path"));
     }
-    let cookie = credentials::stored_cookie()?;
-    let data = capture(&cookie, book, doc)?;
+    let cookie = core.stored_cookie()?;
+    let data = capture(core, &cookie, book, doc)?;
     let bytes = serde_json::to_vec(&data)?;
-    files::persist(path, &bytes)?;
+    core.storage.persist(path, &bytes)?;
     Ok(json!({"book_id":book,"doc_id":doc,"bytes":bytes.len(),"verified":true}))
 }
 
-pub(crate) fn capture(cookie: &str, book: u64, doc: u64) -> io::Result<Value> {
-    let (status, body) = http::get(cookie, http::Route::Doc { book, doc })?;
+pub(crate) fn capture(core: &Core<'_>, cookie: &str, book: u64, doc: u64) -> io::Result<Value> {
+    let (status, body) = core.transport.get(cookie, Route::Doc { book, doc })?;
     let published = read::project(read::Query::Doc { book, doc }, status, body.as_ref())?;
-    let edit = edit(cookie, book, doc)?;
+    let edit = edit(core, cookie, book, doc)?;
     snapshot(book, doc, published, edit)
 }
 
-pub(crate) fn edit(cookie: &str, book: u64, doc: u64) -> io::Result<Value> {
-    let (status, body) = http::get(cookie, http::Route::Edit { book, doc })?;
+pub(crate) fn edit(core: &Core<'_>, cookie: &str, book: u64, doc: u64) -> io::Result<Value> {
+    let (status, body) = core.transport.get(cookie, Route::Edit { book, doc })?;
     if status == StatusCode::UNAUTHORIZED {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -126,12 +125,4 @@ mod tests {
         assert!(edit_fields(2, 7, Some(&missing)).is_err());
     }
 
-    #[test]
-    fn backup_never_replaces_file() {
-        let path = std::env::temp_dir().join(format!("yuque-backup-test-{}", std::process::id()));
-        files::persist(&path, b"first").unwrap();
-        assert!(files::persist(&path, b"second").is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), b"first");
-        std::fs::remove_file(path).unwrap();
-    }
 }

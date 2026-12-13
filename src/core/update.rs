@@ -1,6 +1,11 @@
 //! Experimental native Lake replacement with explicit preflight and backup.
-use super::{backup, lake, read, write};
-use crate::infra::{credentials, files, http};
+use super::{
+    Core, backup,
+    input::{MAX_BODY_BYTES, load_reader},
+    lake,
+    ports::Route,
+    read,
+};
 use reqwest::StatusCode;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -8,7 +13,6 @@ use serde_json::{Value, json};
 use std::{
     io::{self, Read},
     path::Path,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 fn invalid(message: &str) -> io::Error {
@@ -100,12 +104,12 @@ fn prepared(snapshot: &Value, book: u64, doc: u64) -> io::Result<Value> {
     }))
 }
 
-pub fn prepare(book: u64, doc: u64) -> io::Result<Value> {
+pub fn prepare(core: &Core<'_>, book: u64, doc: u64) -> io::Result<Value> {
     if book == 0 || doc == 0 {
         return Err(invalid("Expected positive resource IDs"));
     }
-    let cookie = credentials::stored_cookie()?;
-    let snapshot = backup::capture(&cookie, book, doc)?;
+    let cookie = core.stored_cookie()?;
+    let snapshot = backup::capture(core, &cookie, book, doc)?;
     prepared(&snapshot, book, doc)
 }
 
@@ -136,7 +140,7 @@ impl EditRequest {
             return Err(invalid("Invalid Lake edit request or document identity"));
         }
         // Count the actual wire representation without allocating a second JSON buffer.
-        let mut budget = InputBudget(write::MAX_BODY_BYTES);
+        let mut budget = InputBudget(MAX_BODY_BYTES);
         serde_json::to_writer(&mut budget, self)
             .map_err(|_| invalid("Document input exceeds size limit"))
     }
@@ -175,7 +179,7 @@ fn bound_edit(snapshot: &Value, book: u64, doc: u64, request: &EditRequest) -> i
 }
 
 fn edit_request(book: u64, doc: u64, reader: impl Read) -> io::Result<EditRequest> {
-    let request: EditRequest = serde_json::from_str(&files::load_reader(reader)?)
+    let request: EditRequest = serde_json::from_str(&load_reader(reader)?)
         .map_err(|_| invalid("Expected Lake edit JSON"))?;
     if request.book_id != book || request.doc_id != doc {
         return Err(invalid("Invalid Lake edit request or document identity"));
@@ -183,23 +187,24 @@ fn edit_request(book: u64, doc: u64, reader: impl Read) -> io::Result<EditReques
     Ok(request)
 }
 
-pub fn edit_from_reader(book: u64, doc: u64, reader: impl Read) -> io::Result<Value> {
-    apply_edit(edit_request(book, doc, reader)?)
+pub fn edit_from_reader(core: &Core<'_>, book: u64, doc: u64, reader: impl Read) -> io::Result<Value> {
+    apply_edit(core, edit_request(book, doc, reader)?)
 }
 
-pub fn apply_edit(request: EditRequest) -> io::Result<Value> {
+pub fn apply_edit(core: &Core<'_>, request: EditRequest) -> io::Result<Value> {
     request.validate()?;
     let book = request.book_id;
     let doc = request.doc_id;
-    let dir = files::state_dir()?;
-    let _lock = files::document_lock(&dir, book, doc)?;
-    let cookie = credentials::stored_cookie()?;
-    let snapshot = backup::capture(&cookie, book, doc)?;
+    let dir = core.storage.state_dir()?;
+    let _lock = core.storage.lock(&dir, book, doc)?;
+    let cookie = core.stored_cookie()?;
+    let snapshot = backup::capture(core, &cookie, book, doc)?;
     let body = bound_edit(&snapshot, book, doc, &request)?;
     let version = plan(&snapshot)?;
-    let backup_id = new_backup_id(book, doc)?;
+    let backup_id = core.storage.new_backup_id(book, doc)?;
     let backup_path = dir.join(&backup_id);
     let mut remote = RemoteUpdate {
+        core,
         cookie: &cookie,
         book,
         doc,
@@ -209,17 +214,6 @@ pub fn apply_edit(request: EditRequest) -> io::Result<Value> {
     Ok(
         json!({"book_id":book,"doc_id":doc,"verified":true,"backup":backup_path,"backup_id":backup_id}),
     )
-}
-
-fn new_backup_id(book: u64, doc: u64) -> io::Result<String> {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(io::Error::other)?
-        .as_nanos();
-    Ok(format!(
-        "backup-{book}-{doc}-{stamp}-{}.json",
-        std::process::id()
-    ))
 }
 
 fn expected_revision(
@@ -257,7 +251,7 @@ fn restore_body(snapshot: &Value, book: u64, doc: u64) -> io::Result<&str> {
     let body = snapshot["edit"]["body_asl"]
         .as_str()
         .ok_or_else(|| invalid("Backup has no Lake body"))?;
-    if body.len() as u64 > write::MAX_BODY_BYTES {
+    if body.len() as u64 > MAX_BODY_BYTES {
         return Err(invalid("Backup Lake body exceeds size limit"));
     }
     validate_body(body)?;
@@ -308,11 +302,12 @@ fn managed_backup_name(book: u64, doc: u64, id: &str) -> io::Result<&str> {
     Ok(id)
 }
 
-pub fn restore_managed(request: RestoreRequest) -> io::Result<Value> {
+pub fn restore_managed(core: &Core<'_>, request: RestoreRequest) -> io::Result<Value> {
     validate_restore_revision(request.book_id, request.doc_id, &request.body_sha256)?;
     let name = managed_backup_name(request.book_id, request.doc_id, &request.backup_id)?;
-    let path = files::state_dir()?.join(name);
+    let path = core.storage.state_dir()?.join(name);
     restore_from_path(
+        core,
         request.book_id,
         request.doc_id,
         &path,
@@ -323,6 +318,7 @@ pub fn restore_managed(request: RestoreRequest) -> io::Result<Value> {
 
 /// Restore a checked snapshot. Only the local CLI may supply an explicit path.
 pub fn restore_from_path(
+    core: &Core<'_>,
     book: u64,
     doc: u64,
     path: &Path,
@@ -330,12 +326,12 @@ pub fn restore_from_path(
     expected_hash: &str,
 ) -> io::Result<Value> {
     validate_restore_revision(book, doc, expected_hash)?;
-    let dir = files::state_dir()?;
-    let _lock = files::document_lock(&dir, book, doc)?;
-    let saved = files::read_backup(path)?;
+    let dir = core.storage.state_dir()?;
+    let _lock = core.storage.lock(&dir, book, doc)?;
+    let saved = core.storage.read_backup(path)?;
     let body = restore_body(&saved, book, doc)?;
-    let cookie = credentials::stored_cookie()?;
-    let current = backup::capture(&cookie, book, doc)?;
+    let cookie = core.stored_cookie()?;
+    let current = backup::capture(core, &cookie, book, doc)?;
     expected_revision(&current, book, doc, expected_version, expected_hash)?;
     if current["edit"]["title"] != saved["edit"]["title"] {
         return Err(invalid("Backup title differs from current document"));
@@ -344,9 +340,10 @@ pub fn restore_from_path(
         return Err(invalid("No content change"));
     }
     let version = plan(&current)?;
-    let backup_id = new_backup_id(book, doc)?;
+    let backup_id = core.storage.new_backup_id(book, doc)?;
     let backup_path = dir.join(&backup_id);
     let mut remote = RemoteUpdate {
+        core,
         cookie: &cookie,
         book,
         doc,
@@ -364,24 +361,25 @@ pub fn restore_from_path(
 }
 
 pub fn update(
+    core: &Core<'_>,
     book: u64,
     doc: u64,
     path: &Path,
     backup_path: &Path,
     apply: bool,
 ) -> io::Result<Value> {
-    if book == 0 || doc == 0 || backup_path.try_exists()? {
+    if book == 0 || doc == 0 || core.storage.exists(backup_path)? {
         return Err(invalid("Expected positive IDs and a new backup path"));
     }
-    let body = files::load(path)?;
+    let body = core.storage.load(path)?;
     validate_body(&body)?;
     let _lock = if apply {
-        Some(files::document_lock(&files::state_dir()?, book, doc)?)
+        Some(core.storage.lock(&core.storage.state_dir()?, book, doc)?)
     } else {
         None
     };
-    let cookie = credentials::stored_cookie()?;
-    let snapshot = backup::capture(&cookie, book, doc)?;
+    let cookie = core.stored_cookie()?;
+    let snapshot = backup::capture(core, &cookie, book, doc)?;
     let version = plan(&snapshot)?;
     if !apply {
         return Ok(
@@ -392,6 +390,7 @@ pub fn update(
         return Err(invalid("No content change"));
     }
     let mut remote = RemoteUpdate {
+        core,
         cookie: &cookie,
         book,
         doc,
@@ -411,6 +410,7 @@ trait UpdateIo {
 }
 
 struct RemoteUpdate<'a> {
+    core: &'a Core<'a>,
     cookie: &'a str,
     book: u64,
     doc: u64,
@@ -419,29 +419,29 @@ struct RemoteUpdate<'a> {
 
 impl UpdateIo for RemoteUpdate<'_> {
     fn persist(&mut self, snapshot: &Value) -> io::Result<()> {
-        files::persist(self.backup_path, &serde_json::to_vec(snapshot)?)
+        self.core.storage.persist(self.backup_path, &serde_json::to_vec(snapshot)?)
     }
 
     fn capture(&mut self) -> io::Result<Value> {
-        backup::capture(self.cookie, self.book, self.doc)
+        backup::capture(self.core, self.cookie, self.book, self.doc)
     }
 
     fn save(&mut self, payload: &Value) -> io::Result<StatusCode> {
-        http::save_lake(self.cookie, self.doc, payload).map(|(status, _)| status)
+        self.core.transport.save_lake(self.cookie, self.doc, payload).map(|(status, _)| status)
     }
 
     fn edit(&mut self) -> io::Result<Value> {
-        backup::edit(self.cookie, self.book, self.doc)
+        backup::edit(self.core, self.cookie, self.book, self.doc)
     }
 
     fn publish(&mut self) -> io::Result<StatusCode> {
-        http::publish(self.cookie, self.doc).map(|(status, _)| status)
+        self.core.transport.publish(self.cookie, self.doc).map(|(status, _)| status)
     }
 
     fn published(&mut self) -> io::Result<Value> {
-        let (status, response) = http::get(
+        let (status, response) = self.core.transport.get(
             self.cookie,
-            http::Route::Doc {
+            Route::Doc {
                 book: self.book,
                 doc: self.doc,
             },
@@ -503,7 +503,6 @@ fn apply_update(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, path::PathBuf};
 
     struct ScriptedUpdate {
         calls: Vec<&'static str>,
@@ -774,61 +773,6 @@ mod tests {
         ] {
             assert!(managed_backup_name(2, 7, id).is_err(), "{id}");
         }
-    }
-
-    #[test]
-    fn document_lock_is_exclusive_across_processes() {
-        use std::{
-            process::Command,
-            thread,
-            time::{Duration, Instant},
-        };
-        let dir = std::env::temp_dir().join(format!("yuque-lock-{}-{}", std::process::id(), 7));
-        fs::create_dir_all(&dir).unwrap();
-        let ready = dir.join("ready");
-        let release = dir.join("release");
-        let mut child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "core::update::tests::lock_child_process_holds_document_lock",
-                "--nocapture",
-            ])
-            .env("YUQUE_LOCK_TEST_DIR", &dir)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !ready.exists() && Instant::now() < deadline && child.try_wait().unwrap().is_none() {
-            thread::sleep(Duration::from_millis(10));
-        }
-        assert!(
-            ready.exists(),
-            "child process did not acquire document lock"
-        );
-        assert!(files::document_lock(&dir, 2, 7).is_err());
-        fs::write(&release, b"release").unwrap();
-        assert!(child.wait().unwrap().success());
-        assert!(files::document_lock(&dir, 2, 7).is_ok());
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn lock_child_process_holds_document_lock() {
-        let Ok(dir) = std::env::var("YUQUE_LOCK_TEST_DIR") else {
-            return;
-        };
-        let dir = PathBuf::from(dir);
-        let _lock = files::document_lock(&dir, 2, 7).unwrap();
-        fs::write(dir.join("ready"), b"ready").unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !dir.join("release").exists() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(
-            dir.join("release").exists(),
-            "parent did not release lock test"
-        );
     }
 
     #[test]

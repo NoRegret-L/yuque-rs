@@ -6,15 +6,6 @@ fn credential() -> io::Result<keyring::Entry> {
         .map_err(|_| io::Error::other("Credential store unavailable"))
 }
 
-pub(crate) fn stored_cookie() -> io::Result<String> {
-    read()?.ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "Not authenticated; run yuque auth login",
-        )
-    })
-}
-
 pub(crate) fn read() -> io::Result<Option<String>> {
     match credential()?.get_password() {
         Ok(cookie) => Ok(Some(cookie)),

@@ -6,7 +6,7 @@ use rmcp::{
 use serde_json::{Value, json};
 use std::io;
 use yuque_rs::core::{
-    auth,
+    Core, auth,
     read::{self, Book, Document, GetDocument, ListDocuments, Query, Search},
     update,
     write::Create,
@@ -24,7 +24,7 @@ fn failure(state: &str, message: &str) -> CallToolResult {
 async fn execute(
     writing: bool,
     allowed: bool,
-    operation: impl FnOnce() -> io::Result<Value> + Send + 'static,
+    operation: impl FnOnce(&Core<'_>) -> io::Result<Value> + Send + 'static,
 ) -> CallToolResult {
     if writing && !allowed {
         return failure(
@@ -32,7 +32,7 @@ async fn execute(
             "Writes disabled; enable --allow-write and approve each write",
         );
     }
-    match tokio::task::spawn_blocking(operation).await {
+    match tokio::task::spawn_blocking(move || operation(&yuque_rs::service())).await {
         Ok(Ok(data)) => CallToolResult::structured(json!({"state":"success","data":data})),
         Ok(Err(error)) => failure(
             if error.kind() == io::ErrorKind::InvalidInput {
@@ -55,13 +55,13 @@ async fn execute(
 impl Yuque {
     #[tool(description = "Get the currently authenticated Yuque user.")]
     async fn yuque_get_user(&self) -> CallToolResult {
-        execute(false, false, || read::execute(Query::User)).await
+        execute(false, false, |core| read::execute(core, Query::User)).await
     }
 
     #[tool(description = "Check the stored Yuque session without exposing credentials.")]
     async fn yuque_auth_status(&self) -> CallToolResult {
-        execute(false, false, || {
-            let state = auth::status()?;
+        execute(false, false, |core| {
+            let state = auth::status(core)?;
             Ok(state.json())
         })
         .await
@@ -69,21 +69,21 @@ impl Yuque {
 
     #[tool(description = "List personal Yuque books with numeric IDs.")]
     async fn yuque_list_books(&self) -> CallToolResult {
-        execute(false, false, || read::execute(Query::Books)).await
+        execute(false, false, |core| read::execute(core, Query::Books)).await
     }
 
     #[tool(description = "Get metadata for a personal book by numeric ID.")]
     async fn yuque_get_book(&self, Parameters(args): Parameters<Book>) -> CallToolResult {
-        execute(false, false, move || {
-            read::execute(Query::Book(args.book_id))
+        execute(false, false, move |core| {
+            read::execute(core, Query::Book(args.book_id))
         })
         .await
     }
 
     #[tool(description = "Get the table of contents of a book.")]
     async fn yuque_get_toc(&self, Parameters(args): Parameters<Book>) -> CallToolResult {
-        execute(false, false, move || {
-            read::execute(Query::Toc(args.book_id))
+        execute(false, false, move |core| {
+            read::execute(core, Query::Toc(args.book_id))
         })
         .await
     }
@@ -93,12 +93,12 @@ impl Yuque {
         &self,
         Parameters(args): Parameters<ListDocuments>,
     ) -> CallToolResult {
-        execute(false, false, move || args.execute()).await
+        execute(false, false, move |core| args.execute(core)).await
     }
 
     #[tool(description = "Search documents by text. Default scope is related and page is 1.")]
     async fn yuque_search_documents(&self, Parameters(args): Parameters<Search>) -> CallToolResult {
-        execute(false, false, move || args.execute()).await
+        execute(false, false, move |core| args.execute(core)).await
     }
 
     #[tool(
@@ -108,7 +108,7 @@ impl Yuque {
         &self,
         Parameters(args): Parameters<GetDocument>,
     ) -> CallToolResult {
-        execute(false, false, move || args.execute()).await
+        execute(false, false, move |core| args.execute(core)).await
     }
 
     #[tool(
@@ -118,8 +118,8 @@ impl Yuque {
         &self,
         Parameters(args): Parameters<Document>,
     ) -> CallToolResult {
-        execute(false, false, move || {
-            update::prepare(args.book_id, args.doc_id)
+        execute(false, false, move |core| {
+            update::prepare(core, args.book_id, args.doc_id)
         })
         .await
     }
@@ -128,7 +128,7 @@ impl Yuque {
         description = "Create a private Markdown document in a book. Requires explicit human approval. Never retry an uncertain write automatically."
     )]
     async fn yuque_create_document(&self, Parameters(args): Parameters<Create>) -> CallToolResult {
-        execute(true, self.allow_write, move || args.execute()).await
+        execute(true, self.allow_write, move |core| args.execute(core)).await
     }
 
     #[tool(
@@ -138,7 +138,7 @@ impl Yuque {
         &self,
         Parameters(args): Parameters<update::EditRequest>,
     ) -> CallToolResult {
-        execute(true, self.allow_write, move || update::apply_edit(args)).await
+        execute(true, self.allow_write, move |core| update::apply_edit(core, args)).await
     }
 
     #[tool(
@@ -148,8 +148,8 @@ impl Yuque {
         &self,
         Parameters(args): Parameters<update::RestoreRequest>,
     ) -> CallToolResult {
-        execute(true, self.allow_write, move || {
-            update::restore_managed(args)
+        execute(true, self.allow_write, move |core| {
+            update::restore_managed(core, args)
         })
         .await
     }

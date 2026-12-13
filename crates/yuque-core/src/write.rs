@@ -10,7 +10,7 @@ use std::{
 };
 
 // Bound local input as well as the existing HTTP response budget.
-const MAX_BODY_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const MAX_BODY_BYTES: u64 = 32 * 1024 * 1024;
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
@@ -46,7 +46,7 @@ pub(crate) fn load(path: &Path) -> io::Result<String> {
     load_reader(file)
 }
 
-fn load_reader(reader: impl Read) -> io::Result<String> {
+pub(crate) fn load_reader(reader: impl Read) -> io::Result<String> {
     let mut bytes = Vec::new();
     reader.take(MAX_BODY_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_BODY_BYTES {

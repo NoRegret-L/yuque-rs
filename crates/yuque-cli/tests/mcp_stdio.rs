@@ -97,8 +97,20 @@ impl Server {
         }));
         let result = self.request(2, "tools/list", json!({}));
         let tools = result["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 2);
-        for name in ["yuque_read", "yuque_write"] {
+        assert_eq!(tools.len(), 11);
+        for name in [
+            "yuque_get_user",
+            "yuque_auth_status",
+            "yuque_list_books",
+            "yuque_get_book",
+            "yuque_get_toc",
+            "yuque_list_documents",
+            "yuque_search_documents",
+            "yuque_get_document",
+            "yuque_prepare_document",
+            "yuque_create_document",
+            "yuque_edit_document",
+        ] {
             assert!(tools.iter().any(|tool| tool["name"] == name));
         }
     }
@@ -126,44 +138,44 @@ fn rejected(result: &Value) {
 }
 
 #[test]
-fn stdio_handshake_and_route_guards() {
+fn native_read_and_write_guards() {
     let mut server = Server::start(false);
     server.initialize();
-    let result = server.call(
-        3,
-        "yuque_read",
-        json!({"command":["book","get","0","--json"]}),
-    );
-    rejected(&result);
-    assert_eq!(result["structuredContent"]["exit_code"], 2);
-    let result = server.call(4, "yuque_read", json!({"command":["auth","logout"]}));
-    rejected(&result);
-    assert!(result["structuredContent"]["exit_code"].is_null());
-    let result = server.call(
+    rejected(&server.call(3, "yuque_get_book", json!({"book_id":0})));
+    rejected(&server.call(
+        4,
+        "yuque_create_document",
+        json!({
+            "book_id":1,"title":"Example","markdown":"text"
+        }),
+    ));
+    rejected(&server.call(
         5,
-        "yuque_write",
-        json!({"command":["doc","create","1","--title","Example","--stdin","--json"],"body":"text"}),
-    );
-    rejected(&result);
-    assert!(result["structuredContent"]["exit_code"].is_null());
+        "yuque_edit_document",
+        json!({
+            "book_id":1,"doc_id":2,"draft_version":0,"body_sha256":"invalid",
+            "operations":[{"op":"delete","target":{"id":"a"}}]
+        }),
+    ));
 }
 
 #[test]
-fn enabled_write_route_checks_stdin_before_network() {
+fn native_write_validates_before_network() {
     let mut server = Server::start(true);
     server.initialize();
-    let result = server.call(
+    rejected(&server.call(
         3,
-        "yuque_write",
-        json!({"command":["doc","create","1","--title","Example","--stdin","--json"],"body":""}),
-    );
-    rejected(&result);
-    assert_eq!(result["structuredContent"]["exit_code"], 2);
-    let result = server.call(
+        "yuque_create_document",
+        json!({
+            "book_id":1,"title":"Example","markdown":""
+        }),
+    ));
+    rejected(&server.call(
         4,
-        "yuque_write",
-        json!({"command":["doc","create","1","--title","Example","--file","private.md","--json"],"body":"text"}),
-    );
-    rejected(&result);
-    assert!(result["structuredContent"]["exit_code"].is_null());
+        "yuque_edit_document",
+        json!({
+            "book_id":1,"doc_id":2,"draft_version":0,"body_sha256":"invalid",
+            "operations":[{"op":"delete","target":{"id":"a"}}]
+        }),
+    ));
 }

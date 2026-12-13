@@ -216,11 +216,7 @@ fn cli_and_mcp_reject_invalid_search_consistently() {
     assert_eq!(output.status.code(), Some(2));
     let mut server = Server::start(false);
     server.initialize();
-    let result = server.call(
-        3,
-        "yuque_search_documents",
-        json!({"query": "is:public"}),
-    );
+    let result = server.call(3, "yuque_search_documents", json!({"query": "is:public"}));
     rejected(&result);
     assert_eq!(
         String::from_utf8_lossy(&output.stderr).trim(),

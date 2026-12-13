@@ -6,7 +6,11 @@ use rmcp::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io;
-use yuque_core::{auth, read::{self, Query, SearchScope}, update, write};
+use yuque_core::{
+    auth,
+    read::{self, Query, SearchScope},
+    update, write,
+};
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -119,7 +123,10 @@ async fn execute(
     operation: impl FnOnce() -> io::Result<String> + Send + 'static,
 ) -> CallToolResult {
     if writing && !allowed {
-        return failure("rejected", "Writes disabled; enable --allow-write and approve each write");
+        return failure(
+            "rejected",
+            "Writes disabled; enable --allow-write and approve each write",
+        );
     }
     match tokio::task::spawn_blocking(operation).await {
         Ok(Ok(output)) => match serde_json::from_str::<Value>(&output) {
@@ -158,7 +165,8 @@ impl Yuque {
         execute(false, false, || {
             let state = auth::check(auth::Action::Status)?;
             Ok(json!({"state":state.as_str()}).to_string())
-        }).await
+        })
+        .await
     }
 
     #[tool(description = "List personal Yuque books with numeric IDs.")]
@@ -171,7 +179,8 @@ impl Yuque {
         execute(false, false, move || {
             ids(&[args.book_id])?;
             read::execute(Query::Book(args.book_id))
-        }).await
+        })
+        .await
     }
 
     #[tool(description = "Get the table of contents of a book.")]
@@ -179,11 +188,15 @@ impl Yuque {
         execute(false, false, move || {
             ids(&[args.book_id])?;
             read::execute(Query::Toc(args.book_id))
-        }).await
+        })
+        .await
     }
 
     #[tool(description = "List documents in a book; optionally compare with its catalog.")]
-    async fn yuque_list_documents(&self, Parameters(args): Parameters<ListDocuments>) -> CallToolResult {
+    async fn yuque_list_documents(
+        &self,
+        Parameters(args): Parameters<ListDocuments>,
+    ) -> CallToolResult {
         execute(false, false, move || {
             ids(&[args.book_id])?;
             read::execute(if args.check_catalog {
@@ -191,7 +204,8 @@ impl Yuque {
             } else {
                 Query::Docs(args.book_id)
             })
-        }).await
+        })
+        .await
     }
 
     #[tool(description = "Search documents by text. Default scope is related and page is 1.")]
@@ -207,39 +221,66 @@ impl Yuque {
                     Scope::Public => SearchScope::Public,
                 },
             })
-        }).await
+        })
+        .await
     }
 
-    #[tool(description = "Read a document by book ID and document ID. Set markdown=true for Markdown.")]
-    async fn yuque_get_document(&self, Parameters(args): Parameters<GetDocument>) -> CallToolResult {
+    #[tool(
+        description = "Read a document by book ID and document ID. Set markdown=true for Markdown."
+    )]
+    async fn yuque_get_document(
+        &self,
+        Parameters(args): Parameters<GetDocument>,
+    ) -> CallToolResult {
         execute(false, false, move || {
             ids(&[args.book_id, args.doc_id])?;
             read::execute(if args.markdown {
-                Query::Markdown { book: args.book_id, doc: args.doc_id }
+                Query::Markdown {
+                    book: args.book_id,
+                    doc: args.doc_id,
+                }
             } else {
-                Query::Doc { book: args.book_id, doc: args.doc_id }
+                Query::Doc {
+                    book: args.book_id,
+                    doc: args.doc_id,
+                }
             })
-        }).await
+        })
+        .await
     }
 
-    #[tool(description = "Prepare a Lake edit: returns original Lake, editable nodes, draft version and body SHA256. Read this before editing.")]
-    async fn yuque_prepare_document(&self, Parameters(args): Parameters<Document>) -> CallToolResult {
-        execute(false, false, move || update::prepare(args.book_id, args.doc_id)).await
+    #[tool(
+        description = "Prepare a Lake edit: returns original Lake, editable nodes, draft version and body SHA256. Read this before editing."
+    )]
+    async fn yuque_prepare_document(
+        &self,
+        Parameters(args): Parameters<Document>,
+    ) -> CallToolResult {
+        execute(false, false, move || {
+            update::prepare(args.book_id, args.doc_id)
+        })
+        .await
     }
 
-    #[tool(description = "Create a private Markdown document in a book. Requires explicit human approval. Never retry an uncertain write automatically.")]
+    #[tool(
+        description = "Create a private Markdown document in a book. Requires explicit human approval. Never retry an uncertain write automatically."
+    )]
     async fn yuque_create_document(&self, Parameters(args): Parameters<Create>) -> CallToolResult {
         execute(true, self.allow_write, move || {
             write::create_from_reader(args.book_id, &args.title, args.markdown.as_bytes())
-        }).await
+        })
+        .await
     }
 
-    #[tool(description = "Apply a batch of Lake node edits with automatic backup and revision checks. First call yuque_prepare_document. Use only editable nodes; target by unique id or path and sha256. Requires explicit human approval. Never retry an uncertain write automatically.")]
+    #[tool(
+        description = "Apply a batch of Lake node edits with automatic backup and revision checks. First call yuque_prepare_document. Use only editable nodes; target by unique id or path and sha256. Requires explicit human approval. Never retry an uncertain write automatically."
+    )]
     async fn yuque_edit_document(&self, Parameters(args): Parameters<Edit>) -> CallToolResult {
         execute(true, self.allow_write, move || {
             let body = serde_json::to_vec(&args).map_err(io::Error::other)?;
             update::edit_from_reader(args.book_id, args.doc_id, body.as_slice())
-        }).await
+        })
+        .await
     }
 }
 
@@ -259,4 +300,3 @@ pub fn run(allow_write: bool) -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         })
 }
-
